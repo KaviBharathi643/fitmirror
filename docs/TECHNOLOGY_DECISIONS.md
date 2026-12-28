@@ -1,8 +1,25 @@
 # FitMirror — Technology Decisions & Cost Analysis (`TECHNOLOGY_DECISIONS.md`)
 
-> **Status:** Stage A Refocused & Stabilized (Stage B documents not yet generated).
+> **Status:** Stage A Final Stabilization Complete (Stage B documents not yet generated).
 >
-> **Verification & Priority Standard:** All source licenses, model checkpoint/dataset restrictions, and cloud prices distinguish **Verified Facts** from **Architectural Estimates** and **Pending Benchmark Items (`TQ-*`)**. Technology choices prioritize **accuracy, identity preservation, reliability, and user experience** over minimizing costs. Testing policy maintains: max 5 active accounts, **unlimited generations per user** (no daily/monthly/total quota), no payment/credit system, and **no hard budget cap or automatic budget-based shutdown**—with administrative cost monitoring and alerts enabled (`ADR-012`, `ADR-013`).
+> **Verification & Priority Standard:** Every stack selection below is classified strictly as **(1) Confirmed**, **(2) Recommended — Pending Validation**, **(3) Pending Empirical Benchmark**, or **(4) Pending Legal / Licensing Verification**. Unverified cloud prices, third-party latency benchmarks, and regional residency options are planning assumptions/recommendations—never mandatory requirements. Technology choices prioritize **facial identity preservation, body proportions, garment fidelity, reliability, and UX** (`ADR-010`, `ADR-012`, `ADR-013`).
+
+---
+
+## 0. Technology Decision Classification Matrix
+
+| Component | Selected / Candidate Technology | Classification Status | Outstanding Gate / Reference |
+| :--- | :--- | :--- | :--- |
+| **Frontend** | React 19 + Vite 6 + TypeScript + Tailwind CSS + Zustand | **1. Confirmed** | Phase 1 validated baseline (`ADR-018`) |
+| **Backend Framework** | Python 3.11+ + FastAPI | **1. Confirmed** | Modular monolith `/api/v1/` (`ADR-018`) |
+| **Database & Migrations** | PostgreSQL 16 + SQLAlchemy 2.0 (async) + Alembic | **1. Confirmed** | Atomic 5-user cap & ACID state (`ADR-003`) |
+| **Background CPU Queue** | Taskiq + Redis behind `JobDispatcher` | **1. Confirmed** | Async queue abstraction (`ADR-022`) |
+| **Deployment Topology** | Dockerized Modular Monolith + Independent GPU/AI Workers | **2. Recommended — Pending Validation** | Queue backpressure & container validation (`TQ-010`) |
+| **AI Runtime Framework** | PyTorch (`>=2.0`) + ONNX Runtime | **2. Recommended — Pending Validation** | Container snapshot & CUDA sizing (`TQ-009B`) |
+| **Object Storage & Region** | AWS S3 (`ap-south-1`, Mumbai) + Mumbai DB/API | **2. Recommended — Pending Validation** *(and Legal Check)* | Live AWS cost (`TQ-010`), KMS (`TQ-013`), DPDP residency (`LQ-002`); non-mandatory if review warrants adjustment |
+| **VTON Testing Provider** | Google Vertex AI `virtual-try-on-001` (`asia-southeast1`) | **3. Pending Empirical Benchmark** & **4. Legal/Gov Verification** | CDPA zero-retention + Mumbai→Singapore latency (`TQ-009A`); Mar 15, 2027 retirement |
+| **VTON Self-Hosted Candidate** | `FASHN VTON v1.5` (`Apache-2.0`, `segmentation_free=True`) | **3. Pending Empirical Benchmark** & **4. Licensing Verification** | L4/A10G `768×1024` quality/latency (`TQ-009B`, `TQ-016`) + `fashn-human-parser` removal (`TQ-004`) |
+| **Preprocessing, Segmentation, Safety & Provenance** | OpenCV, Pillow, `DWPose ONNX`, `MediaPipe`, `OpenCV YuNet`, `BiRefNet`, `Grounded-SAM-2`, `Florence-2`, `SigLIP 2`, `Marqo`/`Falconsai` NSFW, `c2pa-python` | **4. Pending Legal / Licensing Verification** & **3. Empirical Calibration** | Transitive pip/HF dataset SBOM audit (`TQ-004`) + threshold tuning (`TQ-006`, `TQ-007`, `TQ-015`) |
 
 ---
 
@@ -52,8 +69,8 @@
 
 | Model / API | Code License | Weights / Dataset License | VRAM & Latency (`768×1024`) | Identity & Fidelity Notes | Verified Cost vs. Estimate | Commercial Decision |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Google Vertex AI `virtual-try-on-001`** | Managed GCP API | Commercial GCP SaaS; **GCP paid tier zero-training**; **`asia-southeast1` (Singapore)** supported. *Official retirement: Mar 15, 2027.* | 0 local VRAM; **~11–12.5 s** *(3rd-party benchmark)* + RTT | Native `768×1024` (3:4); strong body/garment fidelity & zero cold starts. | **Verified:** `~$0.06 / image` (`~$0.048` w/ CUD); `0` charge on non-200 errors. | **Recommended for Testing Stage** behind `TryOnProvider` |
-| **FASHN VTON v1.5** (`fashn-AI/fashn-vton-1.5`) | **Apache-2.0** | **Apache-2.0** (~972M pixel-space MMDiT) + proprietary dataset (no VITON-HD/DressCode). *Must strip `fashn-human-parser` from `pyproject.toml`.* | `~8 GB bf16` at native `576×864` *(est. 8–12 GB at 768×1024)*; **~5 s H100** *(est. 5–12 s L4/A10G)* | Pixel-space + `segmentation_free=True` avoids VAE face blur and mask clipping. | **Estimated:** `~$0.004–$0.006 / gen` compute on L4 (`~₹0.40`). | **Recommended Parallel Quality & Latency Benchmark** |
+| **Google Vertex AI `virtual-try-on-001`** | Managed GCP API | Commercial GCP SaaS; GCP paid tier no-training policy (`TQ-009A` verification pending); **`asia-southeast1` (Singapore)** supported. *Official retirement: Mar 15, 2027.* | 0 local VRAM; **~11–12.5 s** *(3rd-party benchmark; Mumbai E2E RTT unverified)* | Native `768×1024` (3:4); strong fidelity & zero cold starts (pending FitMirror test). | **Verified Ref:** `~$0.06 / image` (`~$0.048` w/ CUD); `0` charge on non-200 errors. | **3. Pending Benchmark & 4. Governance Check** *(Testing Candidate)* |
+| **FASHN VTON v1.5** (`fashn-AI/fashn-vton-1.5`) | **Apache-2.0** | **Apache-2.0** (~972M pixel-space MMDiT) + proprietary dataset (no VITON-HD/DressCode). *Must strip `fashn-human-parser` from `pyproject.toml` (`TQ-004`).* | `~8 GB bf16` at native `576×864` *(est. 8–12 GB at 768×1024)*; **~5 s H100** *(L4/A10G unverified)* | Pixel-space + `segmentation_free=True` avoids VAE blur; requires `768×1024` test (`TQ-009B`). | **Estimated:** `~$0.004–$0.006 / gen` compute on L4 (`~₹0.40`). | **3. Pending Benchmark & 4. Dependency Audit** |
 | **FASHN.ai API (`v1.6`)** | Managed SaaS | Commercial SaaS; zero-training default unless opt-in; **3-day CDN retention**. | 0 local VRAM; **~5–15 s** vendor range | High fidelity up to 4K. | **Verified:** `$0.075 / image` (`0` charge on failure). | Secondary Backup (3-day retention & region check needed) |
 | **Kling VTON API** | Managed API | Commercial gateways; API no-training claim, unclear purge/residency SLAs. | Variable queue latency | `keep_face` / `keep_pose` flags. | **Est. ~$0.07 / image** via gateways. | **Not Recommended** (DPDP governance & SLA risk) |
 | **CatVTON** | `CC BY-NC-SA 4.0` | `CC BY-NC-SA 4.0` + **VITON-HD (`CC BY-NC`) / DressCode (Academic)** | `<8 GB`; ~4–6 s A100 | Softens small facial details (SD1.5 VAE). | N/A | **REJECTED (Non-Commercial)** |
@@ -91,7 +108,7 @@
 
 | Option | Verified Storage Rate | Verified Egress Rate | Residency & Deletion Compliance (`ADR-014`, `ADR-020`) | Recommendation |
 | :--- | :--- | :--- | :--- | :--- |
-| **AWS S3 (`ap-south-1`, Mumbai)** | **~$0.025 / GB-mo** | **~$0.1093 / GB** (after 100 GB/mo AWS free tier) | **Strict single-country Indian residency**; 7-day lifecycle expiration on `unsaved/`; versioning disabled/24h-expired; native KMS (`ap-south-1`) for optional per-profile DEK crypto-shredding. | **Recommended (`ADR-020`)** |
+| **AWS S3 (`ap-south-1`, Mumbai)** | **~$0.025 / GB-mo** *(ref)* | **~$0.1093 / GB** *(ref after 100 GB/mo free tier)* | Targets single-country Indian residency; 7-day lifecycle expiration on `unsaved/`; versioning disabled/24h-expired; KMS (`ap-south-1`) crypto-shredding pending feasibility (`TQ-013`) & legal check (`LQ-002`). | **2. Recommended — Pending Validation** *(non-mandatory)* |
 | **Cloudflare R2** | **~$0.0185 / GB-mo** | **$0.00 / GB** | `apac` hint is best-effort APAC (not strict India-locked); ideal later only if heavy cross-cloud GPU burst egress exceeds AWS free tier and legal approves APAC residency. | Not Selected for V1 |
 | **GCP Cloud Storage (`asia-south1`)** | Comparable to S3 | Comparable regional egress | Viable if moving full stack to GCP Mumbai; adds multi-cloud IAM complexity alongside AWS DB/VPC. | Not Selected |
 

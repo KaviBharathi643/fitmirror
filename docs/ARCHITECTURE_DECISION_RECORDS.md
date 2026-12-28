@@ -1,8 +1,8 @@
 # FitMirror — Architecture Decision Records (`ADR-001` to `ADR-022`)
 
-> **Status:** Stage A Refocused & Stabilized (Discovery Rounds 1–4 complete | `/swarm` research reconciled | Premature quotas, credits, payments, and hard budget caps removed from active V1 scope | Stage B documents not yet generated).
+> **Status:** Stage A Final Stabilization Complete (Discovery Rounds 1–4 complete | `/swarm` research reconciled | Amended ADR history preserved | Premature quotas, credits, payments, and hard budget caps removed | Pending owner review before Stage B).
 >
-> **Documentation Rule:** Every ADR explicitly distinguishes **Confirmed Requirements** from **Proposed Recommendations** and **Pending External / Empirical Validation**.
+> **Documentation Rule:** Every ADR explicitly distinguishes **Confirmed Requirements** from **Proposed Recommendations** and **Pending External / Empirical Validation**. Historical decisions are preserved via explicit **Amendment History** notes rather than silently overwritten.
 
 ---
 
@@ -10,28 +10,28 @@
 
 | ID | Title | Status | Category |
 | :--- | :--- | :--- | :--- |
-| ADR-001 | Target Market & V1 Product Focus | Confirmed (Refocused) | Product |
-| ADR-002 | Core Differentiation & Try-On Execution UX | Confirmed | Product / UX |
-| ADR-003 | Testing-Stage Authentication, Five-Active-User Cap & IP Rate Limiting | Confirmed | Auth / Security |
+| ADR-001 | Target Market & V1 Product Focus | Confirmed (Amended in Stage A) | Product |
+| ADR-002 | Core Differentiation & Try-On Execution UX | Confirmed (Amended in Stage A) | Product / UX |
+| ADR-003 | Testing-Stage Authentication, Five-Active-User Cap & IP Rate Limiting | Confirmed (Amended) | Auth / Security |
 | ADR-004 | Personal Photo Upload & Reusable Person Representation | Confirmed | Product / AI |
 | ADR-005 | Garment Input & Cross-Platform URL Import Strategy | Confirmed | Product / Integration |
 | ADR-006 | Phase 2 Documentation Boundary | Confirmed | Governance |
-| ADR-007 | Person Representation Rules, Self-Only Testing & 18+ Gate | Confirmed (Validation Pending) | Product / Privacy |
-| ADR-008 | V1 Upper-Body Scope & Garment Intelligence Pipeline | Confirmed (Benchmark Pending) | Product / AI |
-| ADR-009 | V1 Single-Garment Customization & Staged Development Sequence | Confirmed (Benchmark Pending) | Product / AI |
-| ADR-010 | AI Quality, `768×1024` Resolution, Latency & Fidelity Hierarchy | Proposed Targets (Benchmark Pending) | AI / Performance |
-| ADR-011 | Generation Caching, Auto-Retry & Reliability Policy | Confirmed Policy (Validation Pending) | AI / Reliability |
-| ADR-012 | Unlimited Testing Usage & Deferred Commercialization Policy | Confirmed V1 Policy | Product / Roadmap |
-| ADR-013 | Quality-First Infrastructure Sizing, Capacity & Cost Monitoring | Planning Assumptions (Refocused) | Infrastructure |
-| ADR-014 | Image Retention & 72-Hour Permanent Deletion SLA | Confirmed Policy (Infra/Legal Pending) | Privacy / Ops |
+| ADR-007 | Person Representation Rules, Self-Only Testing & 18+ Gate | Confirmed Direction (Amended; Legal/Gate Validation Pending) | Product / Privacy |
+| ADR-008 | V1 Upper-Body Scope & Garment Intelligence Pipeline | Confirmed Scope (Benchmark Pending) | Product / AI |
+| ADR-009 | V1 Single-Garment Customization & Staged Development Sequence | Confirmed Scope (Amended; Benchmark Pending) | Product / AI |
+| ADR-010 | AI Quality, `768×1024` Resolution, Latency & Fidelity Hierarchy | Proposed Targets (Benchmark-Dependent) | AI / Performance |
+| ADR-011 | Generation Caching, Auto-Retry & Reliability Policy | Confirmed Policy (Amended; Benchmark Pending) | AI / Reliability |
+| ADR-012 | Unlimited Testing Usage & Deferred Commercialization Policy | Confirmed V1 Policy (Amended) | Product / Roadmap |
+| ADR-013 | Quality-First Infrastructure Sizing, Capacity & Cost Monitoring | Planning Assumptions (Amended) | Infrastructure |
+| ADR-014 | Image Retention & 72-Hour Permanent Deletion SLA | Confirmed Policy (Infra & Legal Verification Pending) | Privacy / Ops |
 | ADR-015 | Strict No-Training Policy on User Images | Confirmed | Privacy / Legal |
-| ADR-016 | Private Signed-URL Access Control & Moderation | Confirmed Policy (Validation Pending) | Security |
+| ADR-016 | Private Signed-URL Access Control & Moderation | Confirmed Policy (Moderation Benchmark Pending) | Security |
 | ADR-017 | Post-V1 Product Roadmap Priority Order | Confirmed | Roadmap |
 | ADR-018 | Mobile-Ready Versioned REST API (`/api/v1/`) | Confirmed | Architecture |
-| ADR-019 | Hybrid V1 AI Engine Path (Vertex AI Testing + FASHN VTON v1.5 Benchmark) | Approved Direction (Validation Pending) | AI Architecture |
-| ADR-020 | India-Resident Storage (`ap-south-1`) & Cross-Border Inference Separation | Approved Direction (Cost/Feasibility Pending) | Infrastructure / Privacy |
-| ADR-021 | AI-Generated Image Labeling & Provenance Strategy | Approved Approach (Legal Review Pending) | Compliance / UX |
-| ADR-022 | Async CPU Task Queue (`Taskiq + Redis` Behind `JobDispatcher`) | Approved Direction | Backend Architecture |
+| ADR-019 | Hybrid V1 AI Engine Path (Vertex AI Testing + FASHN VTON v1.5 Benchmark) | Recommended — Pending Governance, License & Benchmark Validation | AI Architecture |
+| ADR-020 | India-Resident Storage (`ap-south-1`) & Cross-Border Inference Separation | Recommended — Pending Cost, KMS & Legal Validation | Infrastructure / Privacy |
+| ADR-021 | AI-Generated Image Labeling & Provenance Strategy | Proposed Approach — Pending Formal Legal Verification | Compliance / UX |
+| ADR-022 | Async CPU Task Queue (`Taskiq + Redis` Behind `JobDispatcher`) | Confirmed Architecture Direction | Backend Architecture |
 
 ---
 
@@ -45,6 +45,9 @@
 - **Decision:** Target **B2C individual online shoppers** for V1 (India launch context) and defer B2B retailer integrations and commercial monetization until after the core V1 application is built and validated. Focus V1 MVP strictly on proving: accurate facial identity & body proportion preservation, realistic garment appearance & segmentation, fast outfit switching, save/compare workflows, intuitive responsive UI/UX, and measurable quality, latency, reliability, and operating-cost telemetry.
 - **Rationale:** Concentrating V1 on product quality and user experience avoids premature commercial constraints interfering with engineering and model validation.
 - **Consequences:** Single-consumer account model in V1 with no payment/subscription/quota subsystems; B2B partner APIs and future monetization remain separately documented in post-V1 considerations.
+- **Amendment History:**
+  - *Original (Round 1):* Framed V1 MVP around demonstrating commercial viability and unit cost per generation alongside core UX.
+  - *Amended (Stage A Stabilization):* Refocused V1 strictly on accuracy, reliability, and user experience, explicitly deferring monetization and commercial unit-cost constraints until after core product validation.
 
 ---
 
@@ -79,6 +82,10 @@
     - Apply **conservative IP-based registration rate limiting** to throttle suspicious bursts without permanently blocking legitimate users on shared IP networks; the atomic 5-active-account limit remains the authoritative restriction.
 - **Rationale:** Protects open testing endpoints against concurrent race conditions and naive automated slot-squatting without introducing unapproved invite-code friction or blocking Indian shared carrier/Wi-Fi IPs.
 - **Consequences:** Requires serialized PostgreSQL signup lock (`pg_advisory_xact_lock` + `BEFORE INSERT` trigger), `user_identities` abstraction for post-testing OTP/OAuth migration, and tunable sliding-window IP throttling in Redis.
+- **Amendment History:**
+  - *Original (Round 1):* Maximum 5 registered accounts with email/password only.
+  - *Amended (Step 3 Review & Corrections #2–#3):* Clarified limit applies strictly to **active** accounts (`deleted_at IS NULL`, reopening slots upon deletion); removed an intermediate shared-invite-code proposal; confirmed open testing registration up to 5 active accounts.
+  - *Amended (`PQ-006` Approval):* Added approved **conservative IP-based registration rate limiting** (throttling suspicious bursts without permanently blocking shared IP users).
 
 ---
 
@@ -119,8 +126,8 @@
 ---
 
 ## ADR-007: Person Representation Rules, Self-Only Testing & 18+ Gate
-- **Status:** Confirmed Product Direction — Pending Legal & Gate Validation (Round 2 + Step 3 Review #4)
-- **Context:** Unconstrained uploads (sitting, crossed arms, side profiles, poor lighting) produce severe VTON artifacts, while under-18 processing under India's DPDP Rules, 2025 (Rule 10) requires verifiable parental consent and third-party portrait uploads heighten non-consensual imagery risk without verified takedown ops.
+- **Status:** Confirmed Direction — Pending Legal & Gate Validation (Round 2; Amended in Step 3 Review #4)
+- **Context:** Unconstrained uploads (sitting, crossed arms, side profiles, poor lighting) produce severe VTON artifacts. Preliminary legal research also flagged potential under-18 parental-consent duties (under India DPDP Rules, 2025 Rule 10) and third-party non-consensual portrait exposure without formal legal sign-off (`LQ-002`, `LQ-003`).
 - **Options Considered:**
   1. Multi-photo 3D/multi-angle capture + allow third-party portraits + allow all ages in testing.
   2. Single clear front-facing standing photo, self-portraits only, adults 18+ only in initial testing, and distinct upper-body vs. full-body profile types.
@@ -128,9 +135,12 @@
   - Require **one clear, front-facing, standing photograph** per personal profile (arms slightly away from torso; face and target body area visible). Accept mirror selfies only if pose/visibility/quality checks pass; reject crossed arms, sitting, heavy occlusions, blur, or steep angles with actionable feedback.
   - Support **upper-body** and **full-body** profile types separately; never hallucinate missing body anatomy; only enable categories compatible with the profile's framing.
   - Allow users to maintain multiple named profiles **solely of themselves** during initial V1 testing; restrict registration and usage to **adults aged 18+**.
-  - **Defer** uploading photographs of partners, friends, or family members until dedicated consent, authorization, and grievance-handling workflows are built and legally validated.
-- **Rationale:** Minimizes early legal exposure under DPDP Rule 10 and IT Amendment Rules 2026 while maximizing VTON reliability from clean single-photo inputs.
+  - **Defer** uploading photographs of partners, friends, or family members until dedicated consent, authorization, and grievance-handling workflows are built and Indian legal requirements are externally verified (`LQ-003`).
+- **Rationale:** Minimizes early legal exposure (pending formal counsel verification of DPDP Rules 2025 & IT Rules 2026) while maximizing VTON reliability from clean single-photo inputs.
 - **Consequences:** Requires 18+ age declaration at signup, automated pose/visibility/occlusion/blur gates before GPU inference, and an explicit UI/policy restriction against third-party photos during V1 testing.
+- **Amendment History:**
+  - *Original (Round 2):* Proposed allowing named profiles for other individuals (partners/friends/family) with consent attestation in V1.
+  - *Amended (Step 3 Review #4):* Restricted V1 testing to **adults 18+ and self-portraits only**, deferring third-party portrait support pending consent/grievance workflows and legal review.
 
 ---
 
@@ -159,41 +169,48 @@
 - **Decision:** Limit V1 to **single upper-body garment replacement, garment switching, and saving/comparing looks**. Defer sleeve length/folding, tucked/untucked states, blazer open/closed/buttoned states, multi-garment layering, and simultaneous upper+lower swap. Follow the 6-stage progression: (1) Reliable single upper-body replacement → (2) Identity preservation → (3) Fast garment switching → (4) Lower-body support → (5) Multi-garment combinations → (6) Advanced outfit customization.
 - **Rationale:** Protects quality/distortion baseline in V1 and avoids unnecessary generation latency until multi-layer/state-editing pipelines are benchmarked.
 - **Consequences:** V1 schema stores forward-compatible `garment_slots` and `customization_hash` without exposing unsupported controls in live V1 inference.
+- **Amendment History:**
+  - *Original (Round 2):* Included GPU cost escalation alongside distortion risk in rationale.
+  - *Amended (Stage A Stabilization):* Centered rationale on visual quality, distortion avoidance, and latency until multi-layer/state-editing pipelines pass empirical benchmarking.
 
 ---
 
 ## ADR-010: AI Quality, `768×1024` Resolution, Latency & Fidelity Hierarchy
-- **Status:** Proposed Targets — Pending Empirical Benchmarking (Round 3)
-- **Context:** Output resolution, latency, VRAM, and detail fidelity are tightly coupled in diffusion models.
+- **Status:** Proposed Targets — Benchmark-Dependent (Round 3; Clarified in Stage A Review)
+- **Context:** Output resolution, latency, VRAM, and detail fidelity are tightly coupled in diffusion models and remain unverified on FitMirror's actual test corpus.
 - **Options Considered:**
-  1. Target 1024px+ / <5s real-time SLA regardless of GPU cost.
-  2. Target `768×1024` initial resolution and `10–20s` normal latency (`<15s` preferred, `90s` hard timeout) with a strict fidelity hierarchy.
-- **Decision:**
-  - **Resolution Target:** `768 × 1024` preserving original aspect ratio; higher resolution deferred pending VRAM/cost benchmarks.
-  - **Latency Targets (Unverified Desired Targets):** `< 15 s` preferred, `10–20 s` normal target, `90 s` hard timeout with live job status and retry UI.
+  1. Target 1024px+ / <5s real-time SLA regardless of feasibility.
+  2. Set `768×1024` initial resolution, `10–20s` normal latency (`<15s` preferred, `90s` timeout), and a strict fidelity hierarchy as **proposed benchmark-dependent targets**.
+- **Decision (Proposed / Benchmark-Dependent Targets — Not Verified Guarantees):**
+  - **Proposed Initial Resolution:** `768 × 1024` preserving original aspect ratio; higher resolution deferred pending empirical quality/VRAM benchmarks.
+  - **Proposed Latency & Timeout Targets:** `< 15 s` preferred, `10–20 s` normal target, `90 s` proposed hard timeout with live job status and retry UI. All values require empirical testing (`TQ-009A`, `TQ-009B`).
   - **Fidelity Priority Order:** (1) User facial identity → (2) Body shape and proportions → (3) Skin tone → (4) Overall garment appearance → (5) Small garment details (logos, buttons, micro-patterns). Significant identity/proportion distortion counts as an unsuccessful result; micro-text/logos are best-effort, not guaranteed.
-- **Rationale:** Aligns user expectations with realistic diffusion inference speeds and protects user identity above secondary garment textures.
-- **Consequences:** Vertex AI `virtual-try-on-001` supports `768×1024` natively (~11–12.5s benchmarked + RTT); `FASHN VTON v1.5` (`576×864` native) requires an empirical `768×1024` sharpness/upscale benchmark.
+  - **Reliability Separation:** API uptime, external AI provider availability, and successful generation rate are tracked as separate provisional metrics (`NFR-AVAIL-001`).
+- **Rationale:** Aligns product expectations with realistic diffusion inference speeds and places user identity and proportions strictly ahead of secondary garment micro-details.
+- **Consequences:** Vertex AI `virtual-try-on-001` supports `768×1024` natively (third-party benchmark ~11–12.5s + unverified Mumbai→Singapore E2E RTT); `FASHN VTON v1.5` (`576×864` native) requires empirical `768×1024` sharpness, latency, and identity evaluation before any production cutover.
 
 ---
 
 ## ADR-011: Generation Caching, Auto-Retry & Reliability Policy
-- **Status:** Confirmed Policy — Pending Benchmark Validation (Round 3; Refocused in Stage A)
+- **Status:** Confirmed Policy — Benchmark & Implementation Validation Pending (Round 3; Amended in Stage A)
 - **Context:** Re-running GPU inference for identical `(profile, garment)` inputs adds unnecessary wait time, while transient worker or provider failures must never penalize users or disrupt their experience.
 - **Options Considered:**
   1. Re-run inference on every request without caching or retries.
-  2. Deterministic output caching + explicit manual Regenerate + 1 automatic technical retry + zero user penalty on failure.
-- **Decision:** Cache successful results keyed by `(person_repr_id, garment_id, customization_hash, model_version, generation_settings)` and reuse cached outputs freely. Provide a manual **Regenerate** option to bypass cache whenever users want a fresh sample. Automatically retry technical failures **once**; technical failures and timeouts must never penalize users or count as completed outputs. Persist full job status and history.
+  2. Deterministic output caching + explicit manual Regenerate + 1 proposed automatic technical retry + zero user penalty on failure.
+- **Decision:** Cache successful results keyed by `(person_repr_id, garment_id, customization_hash, model_version, generation_settings)` and reuse cached outputs freely. Provide a manual **Regenerate** option to bypass cache whenever users want a fresh sample. Propose **1 automatic retry** for transient technical failures (subject to timeout/latency tuning during testing); technical failures and timeouts must never penalize users or count as completed outputs. Persist full job status and history.
 - **Rationale:** Improves switching speed via cache hits, protects user trust during transient failures, and prevents stale renders across model upgrades.
-- **Consequences:** Requires idempotent job keys, `force_regenerate` flag, clean async state transitions (`queued → processing → succeeded / failed / timed_out`), and dead-letter error tracking. (No credit-ledger or quota-rollback subsystem is required in V1.)
+- **Consequences:** Requires idempotent job keys, `force_regenerate` flag, clean async state transitions (`queued → processing → succeeded / failed / timed_out`), and dead-letter error tracking. No credit-ledger or quota-rollback subsystem is included in V1.
+- **Amendment History:**
+  - *Original (Round 3):* Included credit-protection language and a proposed atomic quota reservation/rollback ledger for future billing.
+  - *Amended (Stage A Stabilization):* Removed credit-ledger and quota-rollback subsystems completely from V1 scope (`ADR-012`), retaining caching, manual regeneration, proposed 1× technical retry, and zero user penalty on failures.
 
 ---
 
 ## ADR-012: Unlimited Testing Usage & Deferred Commercialization Policy
-- **Status:** Confirmed V1 Policy (Round 3 + Stage A Refocus)
+- **Status:** Confirmed V1 Policy (Round 3; Amended in Step 3 & Stage A Stabilization)
 - **Context:** Building a genuinely accurate, reliable, and intuitive virtual try-on application comes first. Premature quotas, credit deductions, payment gateways, and subscription tiers add engineering complexity and interfere with thorough product testing.
 - **Options Considered:**
-  1. Design and wire credit ledgers, daily/monthly/total quotas, and commercial billing hooks during V1 development.
+  1. Enforce 5 generations/user/day and design/wire credit ledgers, quotas, and billing hooks during V1 development.
   2. Guarantee **unlimited generations** for all registered testing accounts (max 5 active), remove all quotas, credit systems, and payment requirements from active V1 scope, and defer monetization until after core product validation.
 - **Decision:**
   - **Confirmed V1 Testing Policy (Maximum 5 Active Accounts):**
@@ -204,14 +221,18 @@
     - **Technical failures and timeouts** must never penalize users.
     - **Administrative GPU/API spending alerts and infrastructure monitoring** remain enabled strictly for operational visibility, not as user-facing generation restrictions.
   - **Future Commercial Considerations (Explicitly Deferred — Not Active V1 Scope):**
-    - Commercial monetization (e.g., Freemium, monthly subscriptions, or optional credit packs in India/INR) will be evaluated *only after* core V1 accuracy, reliability, and UX are successfully built and tested.
+    - Commercial monetization (e.g., Freemium, monthly subscriptions, or optional credit packs) will be evaluated *only after* core V1 accuracy, reliability, and UX are successfully built and tested.
 - **Rationale:** Keeps V1 engineering, database schema, and UX laser-focused on identity preservation, garment fidelity, reliability, and speed.
-- **Consequences:** Zero quota/credit/payment tables or endpoints in V1 (`DATABASE_SCHEMA.md` / `API_SPECIFICATION.md` remain clean and focused on core try-on workflows).
+- **Consequences:** Zero quota/credit/payment tables or endpoints in V1 (`DATABASE_SCHEMA.md` and `API_SPECIFICATION.md` remain focused exclusively on core try-on workflows).
+- **Amendment History:**
+  - *Original (Round 3):* Proposed a 5 successful generations/user/day testing limit and Freemium/Pro/Credit-Pack subsystem readiness.
+  - *Amended (Step 3 Correction #1):* Replaced the 5/day cap with **unlimited generations** for the 5 active test users.
+  - *Amended (Stage A Stabilization):* Removed disabled quota/credit ledger scaffolding and commercial pricing mechanics from active V1 scope entirely, keeping monetization strictly deferred.
 
 ---
 
 ## ADR-013: Quality-First Infrastructure Sizing, Capacity & Cost Monitoring
-- **Status:** Planning Assumptions — Pending Cost & Latency Verification (Round 3 + Stage A Refocus)
+- **Status:** Planning Assumptions — Pending Cost & Capacity Verification (Round 3; Amended in Step 3 & Stage A)
 - **Context:** Treating an estimated monthly figure (such as `$100/month`) as a hard architectural restriction risks forcing cold-start penalties, lower-quality models, or premature service cutoffs. Quality, reliability, and user experience take priority while keeping realistic operating costs visible.
 - **Options Considered:**
   1. Constrain V1 architecture strictly to hard `$100/mo` testing and `$300–$1,000/mo` budget ceilings with automatic cutoffs.
@@ -224,22 +245,31 @@
     - Any emergency infrastructure shutdown must be an explicitly documented operational safeguard (e.g., runaway loop protection), never a user generation quota.
   - **Capacity & Scalability Planning Assumptions (Not Guaranteed Forecasts):**
     - **Testing Stage:** 5 active registered accounts with unlimited generations.
-    - **Post-Testing Scale Target:** Architecture supports `500–2,000 MAU`, `~500 daily generations`, and `5–10 concurrent jobs` via independently scalable AI workers without re-architecture.
-- **Rationale:** Ensures infrastructure choices optimize for identity fidelity, `10–20s` latency, and reliability while maintaining full transparency into actual operating costs.
+    - **Post-Testing Scale Target:** Architecture supports `500–2,000 MAU`, `~500 daily generations`, and `5–10 concurrent jobs` via independently scalable AI workers without re-architecture. Queue backpressure thresholds remain **configurable** and calibrated from empirical capacity evidence rather than arbitrary fixed thresholds.
+- **Rationale:** Ensures infrastructure choices optimize for identity fidelity, `10–20s` latency targets, and reliability while maintaining full transparency into actual operating costs.
 - **Consequences:** `TECHNOLOGY_DECISIONS.md` documents realistic Low / Expected / High operating cost scenarios strictly for informational monitoring rather than pass/fail architecture gates.
+- **Amendment History:**
+  - *Original (Round 3):* Stated a `<$100/mo` strict spend cap during testing and `$300–$1,000/mo` early commercial budget targets.
+  - *Amended (Step 3 Final Correction):* Clarified `<$100/mo` was a target with admin alerts and no automatic generation shutdown.
+  - *Amended (Stage A Stabilization):* Removed `$100/mo` and `$300–$1,000/mo` as architectural restrictions/targets completely, prioritizing quality, reliability, and configurable evidence-based backpressure.
 
 ---
 
 ## ADR-014: Image Retention & 72-Hour Permanent Deletion SLA
-- **Status:** Confirmed Policy — Pending Infrastructure & Legal Verification (Round 4)
-- **Context:** Personal portraits and representations are sensitive personal data under India's DPDP Act, 2023; meanwhile `/swarm` Agents 3, 4, and 5 identified S3 versioning, unsaved-to-saved promotion bugs, and PostgreSQL PITR snapshot retention as key risks to a 72h deletion promise.
+- **Status:** Confirmed Policy — Pending Infrastructure & Legal Verification (Round 4; Clarified in Stage A)
+- **Context:** Personal portraits and representations require disciplined lifecycle hygiene, while `/swarm` Agents 3, 4, and 5 identified object versioning, unsaved-to-saved promotion bugs, and PostgreSQL PITR snapshot retention as critical engineering boundaries for a 72-hour deletion SLA.
 - **Options Considered:**
   1. Indefinite retention of all previews and logs; soft-delete only.
-  2. Tiered retention with 7-day auto-expiry on unsaved previews, immediate temp purge, and 72-hour permanent deletion SLA with transparent backup disclosure.
+  2. Tiered retention with 7-day auto-expiry on unsaved previews, immediate temp purge, and 72-hour permanent deletion SLA across all storage layers with transparent backup disclosure.
 - **Decision:**
   - **Retention Rules:** Retain original photos, processed representations/masks, saved try-on results, and saved wardrobe items until user deletion; auto-delete **unsaved generated previews after 7 days**; delete temporary processing files immediately after job completion.
-  - **Deletion Workflow (72h Target):** Immediately revoke access on deletion request; queue all originals, representations, masks, generated images, cached previews, and legally erasable metadata for permanent purge within **72 hours**; disable/24h-expire S3 object versioning; maintain minimal **non-PII** deletion verification/audit records (respecting DPDP Rule 6(1)(e) 1-year operational security log retention without storing portraits/PII); explicitly disclose database backup/PITR expiry windows rather than promising instant physical erasure from immutable backups.
-- **Rationale:** Balances DPDP erasure compliance and minimal breach surface with honest database recovery engineering.
+  - **Five-Layer Deletion Clarification (72h Operational Target):**
+    1. **Primary Object Storage (S3):** Immediately block signed-URL issuance on deletion request and queue hard `DeleteObject` across originals, representations, masks, and cached renders within 72 hours.
+    2. **Object Versions & Incomplete Uploads:** Disable bucket versioning on portrait/cache buckets (or enforce `<= 24h` noncurrent-version and incomplete-multipart expiration rules) so old object bytes cannot persist past deletion.
+    3. **Primary Database Records:** Soft-revoke (`deleted_at`) at `T=0`, followed by cascading hard deletion of profile/garment/job/outfit PII rows within 72 hours; retain only minimal non-PII deletion verification records and operational security logs (potential 1-year log-retention overlap under DPDP Rule 6(1)(e) requires external legal verification `LQ-002`).
+    4. **Database Backups / PITR Snapshots:** Because PostgreSQL PITR/WAL snapshots cannot safely purge individual historical rows within 72 hours, raw image bytes/tensors are **never** stored in PostgreSQL, and exact backup expiry windows must be explicitly disclosed rather than promising instant physical erasure from immutable backups.
+    5. **Encryption Keys (Proposed Evaluation `TQ-013`):** Evaluate per-profile KMS DEK envelope encryption ("crypto-shredding") so destroying a profile's DEK within 72 hours renders any remaining encrypted PII/object-key references in backups unreadable—subject to engineering feasibility validation.
+- **Rationale:** Balances strict erasure commitments with honest distributed-storage and database-recovery engineering, while keeping legal interpretations open for counsel sign-off (`LQ-002`).
 - **Consequences:** Saving an unsaved preview requires physically copying/promoting the S3 object from `unsaved/` to `saved/` before clearing `expires_at`; requires a scheduled 72h deletion reconciliation worker.
 
 ---
@@ -293,43 +323,46 @@
 ---
 
 ## ADR-019: Hybrid V1 AI Engine Path (Vertex AI Testing + `FASHN VTON v1.5` Benchmark)
-- **Status:** Approved Direction — Pending Governance, Dependency & Benchmark Validation (Step 3 Decision #1; Refocused in Stage A)
+- **Status:** Recommended — Pending Governance, License & Benchmark Validation (Step 3 Decision #1; Amended in Stage A)
 - **Context:** `/swarm` Agent 2 verified that `CatVTON`, `IDM-VTON`, `OOTDiffusion`, and `Leffa` carry `CC BY-NC*` weights and/or `VITON-HD`/`DressCode` non-commercial dataset restrictions. Meanwhile, Google Vertex AI `virtual-try-on-001` provides native `768×1024` in Singapore (`asia-southeast1`) with zero cold starts—but has a verified **March 15, 2027 retirement date**—while `FASHN VTON v1.5` (`Apache-2.0`, proprietary dataset, `segmentation_free=True`) offers pixel-space quality and full deployment control if `fashn-human-parser` (NVIDIA SegFormer NC) is stripped and `768×1024` quality passes benchmarking.
 - **Options Considered:**
   1. Self-host `FASHN VTON v1.5` immediately from Day 1 of testing.
   2. Start 5-user testing on Vertex AI `virtual-try-on-001` (`asia-southeast1`) behind a `TryOnProvider` abstraction while running a parallel `FASHN VTON v1.5` L4/A10G benchmark spike focused on quality, identity preservation, and latency.
-- **Decision:** Adopt **Option 2 (Hybrid)** for V1 testing and production scaling evaluation, paired with a strictly `Apache-2.0`/`MIT` auxiliary stack (`DWPose ONNX`, `MediaPipe`, `OpenCV YuNet`, `BiRefNet`, `Grounded-SAM-2`, `Florence-2`, `Marqo`/`Falconsai` NSFW) and strict exclusion of all `CC BY-NC*` and `AGPL-3.0` (`NudeNet`, `Ultralytics YOLO`) dependencies. Verify Vertex AI Singapore CDPA zero-training/retention terms before processing real user photos.
+- **Decision:** Adopt **Option 2 (Hybrid)** as the recommended path subject to empirical benchmarking and governance verification, paired with an `Apache-2.0`/`MIT` auxiliary stack (`DWPose ONNX`, `MediaPipe`, `OpenCV YuNet`, `BiRefNet`, `Grounded-SAM-2`, `Florence-2`, `Marqo`/`Falconsai` NSFW — each pending `TQ-004` transitive dependency audit) and strict exclusion of all `CC BY-NC*` and `AGPL-3.0` (`NudeNet`, `Ultralytics YOLO`) dependencies. Verify Vertex AI Singapore CDPA zero-training/retention terms (`TQ-009A`) before processing real user photos.
 - **Rationale:** De-risks 5-user testing latency and cold starts immediately, preserves strict identity/proportion fidelity, and ensures technical independence ahead of `virtual-try-on-001`'s March 15, 2027 retirement.
 - **Consequences:** Requires `TryOnProvider` adapter interface, parallel Phase 3 benchmark milestone evaluating quality/latency/VRAM/cost, and strict CI license-audit checks (ensuring `fashn-human-parser` is excluded via `--no-deps` or custom packaging).
+- **Amendment History:**
+  - *Original (Step 3 Decision #1):* Positioned `FASHN VTON v1.5` benchmark primarily around commercial unit-cost optimization.
+  - *Amended (Stage A Stabilization):* Reclassified explicitly as `Recommended — Pending Governance, License & Benchmark Validation`, centering cutover criteria on identity preservation, body proportions, garment fidelity, latency, and avoiding Vertex AI's March 15, 2027 retirement.
 
 ---
 
 ## ADR-020: India-Resident Storage (`ap-south-1`) & Cross-Border Inference Separation
-- **Status:** Approved Direction — Pending Cost & KMS Feasibility Validation (Step 3 Decision #6)
-- **Context:** Keeping persistent portraits and metadata inside India aligns with DPDP residency expectations, whereas Vertex AI `virtual-try-on-001` runs in Singapore (`asia-southeast1`) rather than Mumbai.
+- **Status:** Recommended — Pending Cost, KMS & Legal Validation (Step 3 Decision #6; Clarified in Stage A)
+- **Context:** Keeping persistent portraits and metadata inside India aligns with anticipated data-residency expectations, whereas Vertex AI `virtual-try-on-001` runs in Singapore (`asia-southeast1`) rather than Mumbai. However, final residency/cross-border legal sufficiency and KMS costs remain unverified (`LQ-002`, `TQ-010`, `TQ-013`).
 - **Options Considered:**
   1. Store all objects on global/APAC-hinted storage (Cloudflare R2 `apac`) alongside US/EU serverless GPUs.
-  2. Store primary objects, database, and API tier in **AWS Mumbai (`ap-south-1`)** while explicitly documenting ephemeral cross-border inference in **Singapore (`asia-southeast1`)**.
-- **Decision:** Use **AWS S3 `ap-south-1` (Mumbai)** (private buckets, short-lived signed URLs) and Mumbai-hosted PostgreSQL/Redis/FastAPI where feasible; evaluate per-profile KMS DEK encryption for crypto-shredding; explicitly separate persistent India storage from ephemeral Singapore Vertex AI inference in architecture docs and DPDP Rule 5 notices.
-- **Rationale:** Guarantees verifiable single-country Indian storage residency at minor cost difference (`~$3–$8.50/mo` est.) while transparently documenting cross-border inference under DPDP Section 16 / Rule 15.
-- **Consequences:** Slightly higher S3 egress beyond 100 GB/mo free tier compared to R2; requires explicit Singapore disclosure in user consent UI.
+  2. Recommend primary objects, database, and API tier in **AWS Mumbai (`ap-south-1`)** while explicitly documenting ephemeral cross-border inference in **Singapore (`asia-southeast1`)**.
+- **Decision:** Recommend **AWS S3 `ap-south-1` (Mumbai)** (private buckets, short-lived signed URLs) and Mumbai-hosted PostgreSQL/Redis/FastAPI as the preferred initial deployment region, **subject to live cost (`TQ-010`), KMS feasibility (`TQ-013`), and DPDP legal verification (`LQ-002`)** (not a rigid lock if verified constraints justify adjustment). Evaluate per-profile KMS DEK encryption for crypto-shredding; explicitly distinguish persistent storage location from ephemeral Singapore Vertex AI inference in consent notices.
+- **Rationale:** Targets verifiable single-country storage residency while keeping cross-border inference transparent pending external legal review.
+- **Consequences:** Slightly higher S3 egress beyond 100 GB/mo free tier compared to R2 (estimated, pending `TQ-010`); requires explicit Singapore disclosure in user consent UI.
 
 ---
 
 ## ADR-021: AI-Generated Image Labeling & Provenance Strategy
-- **Status:** Approved Approach — Pending Formal Legal Verification of `G.S.R. 120(E)` (Step 3 Decision #5)
-- **Context:** India's MeitY notified the IT Amendment Rules, 2026 (`G.S.R. 120(E)`) on Feb 10, 2026 (effective Feb 20, 2026), requiring prominent visual labeling and permanent provenance metadata on Synthetically Generated Information (SGI).
+- **Status:** Proposed Approach — Pending Formal Legal Verification of `G.S.R. 120(E)` (Step 3 Decision #5; Clarified in Stage A)
+- **Context:** Preliminary regulatory research identified India MeitY's IT Amendment Rules, 2026 (`G.S.R. 120(E)`, notified Feb 10, 2026, effective Feb 20, 2026) regarding Synthetically Generated Information (SGI) labeling and provenance metadata. Legal applicability to private authenticated B2C try-on previews remains unverified by counsel (`LQ-001`).
 - **Options Considered:**
   1. Omit all labels and metadata everywhere.
-  2. Visually clean private in-app previews (with UI badge) + provenance metadata & context-appropriate labeling on downloads/exports/public shares, subject to legal review.
-- **Decision:** Display an **`AI-Generated Preview`** badge in the UI for private in-app previews; embed machine-readable provenance metadata (**C2PA JUMBF + IPTC `DigitalSourceType`** *after* final encoding) and apply visible labeling where legally required on downloaded/exported images; include visible AI-generated disclosure on any future publicly shared images. Do not finalize exact pixel-watermark mechanics until Indian legal counsel confirms `G.S.R. 120(E)` applicability.
-- **Rationale:** Respects clean in-app try-on aesthetics while preparing technical C2PA/IPTC plumbing for 2026 Indian SGI compliance.
-- **Consequences:** Requires post-compression C2PA signing verification (`TQ-015`) and external legal sign-off (`LQ-001`) before commercial launch.
+  2. Visually clean private in-app previews (with UI badge) + provenance metadata & context-appropriate labeling on downloads/exports/public shares, subject to formal legal verification.
+- **Decision:** Display an **`AI-Generated Preview`** badge in the UI for private in-app previews; evaluate embedding machine-readable provenance metadata (**C2PA JUMBF + IPTC `DigitalSourceType`** *after* final encoding per `TQ-015`) and visible labeling on downloaded/exported images where legally required; include visible AI-generated disclosure on any future publicly shared images. Treat all regulatory interpretations of `G.S.R. 120(E)` as **preliminary and unverified** until Indian legal counsel reviews the official Gazette rules (`LQ-001`).
+- **Rationale:** Respects clean in-app try-on aesthetics while preparing C2PA/IPTC technical readiness without asserting unverified legal conclusions.
+- **Consequences:** Requires post-compression C2PA signing verification (`TQ-015`) and external legal sign-off (`LQ-001`) before commercial/public launch.
 
 ---
 
 ## ADR-022: Async CPU Task Queue (`Taskiq + Redis` Behind `JobDispatcher`)
-- **Status:** Approved Direction (Step 3 Decision #7)
+- **Status:** Confirmed Architecture Direction (Step 3 Decision #7)
 - **Context:** `/swarm` Agent 3 verified `arq` is in maintenance-only mode (GitHub #510), whereas Celery imposes sync/async bridging friction against FastAPI's native `asyncio` + `asyncpg` stack.
 - **Options Considered:**
   1. `arq` + Redis.

@@ -1,8 +1,8 @@
 # FitMirror — AI Engine & Inference Pipeline Specification (`AI_ENGINE_SPEC.md`)
 
-> **Status:** Stage A Refocused & Stabilized (Stage B documents not yet generated).
+> **Status:** Stage A Final Stabilization Complete (Stage B documents not yet generated).
 >
-> **Honesty & Verification Boundary:** All latency numbers on L4/A10G GPUs, `768×1024` visual fidelity on `FASHN VTON v1.5`, and mirror-selfie gate precision thresholds are **explicitly unverified until empirical benchmarking (`TQ-009A`, `TQ-009B`, `TQ-006`, `TQ-007`)**. FitMirror never claims guaranteed sleeve folding, multi-garment layering, or 100% identity/logo preservation.
+> **Honesty & Verification Boundary:** Proposed resolution (`768×1024`), latency targets (`<15s` / `10–20s` / `<1s` cache), `90s` timeout, proposed `1×` retry, optional face-preservation blending, and AI provider selections (`Vertex AI` vs. `FASHN VTON v1.5`) are **proposed or benchmark-dependent—not verified production guarantees (`TQ-006`, `TQ-007`, `TQ-009A`, `TQ-009B`, `TQ-016`)**. FitMirror never claims that face blending or similarity metrics guarantee identity preservation, nor does it guarantee sleeve folding, layering, or micro-logo reproduction.
 
 ---
 
@@ -53,7 +53,7 @@ All personal profile uploads (18+ adults, self-portraits only during V1 testing 
 ### 3.1 Cached `person_repr` Payload (Keyed by `profile_id + repr_version`)
 1. **Normalized Canonical Image:** Aspect-preserving resize/pad for target try-on (`768×1024` canonical + `576×864` view if needed by `FASHN VTON v1.5`), stripped of EXIF.
 2. **DWPose Keypoints (`Apache-2.0`):** Body/hand/shoulder/hip coordinates cached as JSON/tensor; completely garment-agnostic.
-3. **BiRefNet Foreground & Face/Hair Protection Mask (`MIT`):** High-resolution silhouette + facial/hair region mask enabling optional post-generation soft-alpha preservation of original facial identity pixels (`ADR-010` Priority #1).
+3. **BiRefNet Foreground & Proposed Face/Hair Mask (`MIT`):** High-resolution silhouette + facial/hair region mask enabling evaluation of optional post-generation soft-alpha compositing (`TQ-016`). *(Note: Post-generation face blending is strictly **proposed/experimental**—it does not guarantee identity preservation and may introduce jawline/lighting seams if pose shifts slightly.)*
 4. **Coarse Upper-Torso Region Metadata:** Validated bounding coordinates confirming `upper_body` or `full_body` framing eligibility.
 
 ### 3.2 Anti-Drift Invariant
@@ -89,7 +89,7 @@ Backend domain logic invokes an abstract `TryOnProvider` interface (`generate(pe
 
 ### 5.2 Testing-Stage Candidate: Google Vertex AI `virtual-try-on-001`
 - **Region & Pricing:** `asia-southeast1` (Singapore); verified PayGo reference `~$0.06 / image` (`0` charge on failed non-200 calls).
-- **Capabilities:** Supports `768×1024` aspect-preserving output natively; ~11–12.5 s third-party latency benchmark + India↔Singapore network RTT; zero GPU cold starts.
+- **Capabilities (Unverified on FitMirror Corpus):** Vendor documentation indicates `768×1024` aspect-preserving output; third-party benchmarks report ~11–12.5 s inference (excluding FitMirror's Mumbai→Singapore E2E RTT). Actual FitMirror identity preservation, garment fidelity, and E2E latency require empirical testing (`TQ-009A`).
 - **Mandatory Governance Checks (`TQ-009A`):** Before processing real user photos, confirm GCP Cloud Data Processing Addendum (CDPA) zero-training/no-retention settings and document Singapore cross-border processing in DPDP Rule 5 consent notices (`ADR-020`).
 - **Retirement Plan:** Google Cloud lists **`virtual-try-on-001` retirement on March 15, 2027**. FitMirror must validate `FASHN VTON v1.5` (or Vertex successor) well ahead of production scaling and that cutoff date.
 
@@ -107,21 +107,29 @@ Backend domain logic invokes an abstract `TryOnProvider` interface (`generate(pe
 
 ### 6.1 Output Validation & Provenance
 1. **Safety Gate:** Run `Apache-2.0` NSFW classifier on the generated image before returning a signed URL; block anomalous skin-hallucination artifacts.
-2. **Optional Face Preservation Blend:** Compare face region against cached `BiRefNet`/`MediaPipe` face mask; verify identity consistency.
+2. **Proposed Face-Preservation Check / Optional Blend (`TQ-016` — Unverified):** Compare generated face region against original portrait and optionally evaluate soft-alpha mask blending during benchmarking. **Crucial Limitation:** Neither automated face-similarity metrics nor face-region alpha blending **guarantee** identity preservation (blending can cause tone/lighting seams if head pose or neck lighting changes, and cosine similarity can miss subtle facial distortion). Human evaluation remains mandatory.
 3. **Provenance (`ADR-021`, `TQ-015`):** Embed **C2PA JUMBF + IPTC `DigitalSourceType`** *after* final WebP/JPEG encoding (`c2pa-python`, `Apache-2.0`/`MIT`). Do not resize/re-encode post-signing.
 
 ### 6.2 Deterministic Caching (`ADR-011`)
 - **Cache Key:** `SHA-256(person_repr_id, repr_version, garment_id, garment_version, customization_hash, provider_id, model_version, generation_settings_json)`.
-- Cache hits serve the existing S3 key immediately (`<1 s` API response, `$0` inference cost) unless `force_regenerate = true` (manual **Regenerate**).
+- Cache hits serve the existing S3 key directly (proposed `<1 s` API response target, zero inference cost) unless `force_regenerate = true` (manual **Regenerate**).
 
-### 6.3 Failure Handling & Timeout Policy (`ADR-010`, `ADR-011`)
-- **Hard Timeout:** `90 s` per job (`Taskiq` task timeout + provider HTTP timeout).
-- **Auto-Retry:** Transient technical errors (`HTTP 429/503`, worker preemption, CUDA OOM) trigger **1 automatic retry** before transitioning to `failed` / `timed_out` and alerting via DLQ.
+### 6.3 Proposed Failure Handling & Timeout Policy (`ADR-010`, `ADR-011`)
+- **Proposed Hard Timeout:** `90 s` per job (`Taskiq` task timeout + provider HTTP timeout), subject to real-world latency tuning.
+- **Proposed Auto-Retry:** Transient technical errors (`HTTP 429/503`, worker preemption, CUDA OOM) trigger **1 proposed automatic retry** before transitioning to `failed` / `timed_out` and alerting via DLQ.
 - **User Experience:** Clear status messages (`queued`, `processing`, `retrying`, `failed`) + manual retry button; technical failures and timeouts never penalize the user or count as completed outputs.
 
-### 6.4 Quality Evaluation Metrics (Benchmark Gate)
-- **Automated Metrics:** Face identity cosine similarity (using commercially clean embedding benchmark, avoiding `InsightFace` NC weights in production), `LPIPS` & `SSIM` on preserved background/lower-body/face regions, and garment color/histogram consistency.
-- **Human Evaluation Rubric (`ADR-010` Priority Order):** Blind A/B scoring (1–5) weighted strictly: Facial Identity (35%) > Body Proportions (25%) > Skin Tone (15%) > Overall Garment Fit/Drape (15%) > Logos/Buttons/Fine Details (10%).
+### 6.4 Measurable Quality Evaluation Criteria & Real-World Testing Scope
+
+| Criterion | Metric / Evaluation Method | Target / Acceptance Approach | Requires Real-World Testing (`TQ-*`) |
+| :--- | :--- | :--- | :--- |
+| **1. Facial Identity Preservation** | Blind human A/B rating (1–5) + commercially clean facial embedding distance (diagnostic only, not a guarantee) | Zero severe facial distortion; human score target calibrated during `TQ-016` | Diverse Indian skin tones, lighting, beards/glasses, mirror selfies (`TQ-009B`, `TQ-016`) |
+| **2. Body Proportions & Skin Tone** | Blind human rating (shoulder/torso/waist fidelity & neck/arm skin-tone match) | No unintended slimming/widening or mismatched neck/arm skin tone | `upper_body` vs `full_body` framing corpus (`TQ-009B`, `TQ-016`) |
+| **3. Garment Appearance & Segmentation** | Garment mask IoU + confirmation trigger rate + visual collar/color/pattern fidelity | Clean separation of target top without pants/hands/hair bleed | Amazon.in/Flipkart/Myntra model-worn product images (`TQ-007`) |
+| **4. Upload Gate Precision** | False-reject rate on valid selfies vs false-accept rate on crossed-arm/occluded shots | Calibrate MediaPipe/DWPose/YuNet thresholds without frustrating real users | Real user standing & mirror-selfie test corpus (`TQ-006`) |
+| **5. End-to-End Latency & Reliability** | P50 / P95 wall-clock latency + **Successful Generation Rate** (tracked separately from API & AI provider availability) | Evaluate against proposed `<15 s` preferred / `10–20 s` normal / `90 s` timeout | Mumbai client → S3 `ap-south-1` → Vertex AI Singapore vs `FASHN` L4/A10G (`TQ-009A/B`) |
+
+- **Human Evaluation Rubric Weighting (`ADR-010` Priority Order):** Facial Identity (35%) > Body Proportions (25%) > Skin Tone Consistency (15%) > Overall Garment Appearance & Fit (15%) > Small Details (10%).
 
 ---
 

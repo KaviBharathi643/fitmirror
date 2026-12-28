@@ -1,6 +1,6 @@
 # FitMirror — Master Product & Requirements Specification (`PROJECT_MASTER_SPEC.md`)
 
-> **Status:** Stage A Refocused & Stabilized (Discovery Rounds 1–4 complete | `/swarm` research reconciled | `ADR-001`–`ADR-022` & `PQ-006` incorporated | Premature quotas, credits, payments, and hard budget caps removed | Stage B documents awaiting review & approval).
+> **Status:** Stage A Final Stabilization Complete (Discovery Rounds 1–4 complete | `/swarm` research reconciled | `ADR-001`–`ADR-022` & `PQ-006` incorporated | Provisional SLOs, proposed targets, and legal/benchmark assumptions separated from confirmed requirements | Stage B documents awaiting review & approval).
 >
 > **Scope Boundary:** This document specifies V1 product requirements, user journeys, business rules, and acceptance criteria. Confirmed decisions are explicitly separated from proposed recommendations and unbenchmarked targets.
 
@@ -70,7 +70,7 @@ Online apparel shoppers in India face high fit uncertainty, inconsistent sizing,
 | **FR-AUTH-001** | Support email and password registration and login during testing without OTP, email verification, Google OAuth, Magic Links, or mandatory invite codes. | Confirmed (`ADR-003`) |
 | **FR-AUTH-002** | Enforce a configurable `MAX_REGISTERED_USERS` limit (default `5` active accounts where `deleted_at IS NULL`) atomically at the PostgreSQL layer, safe against concurrent registration requests. | Confirmed (`ADR-003`) |
 | **FR-AUTH-003** | Automatically close new registrations once 5 active accounts exist and display a clear "Registration Closed" message while allowing existing users to log in. Reopen a slot automatically when an active account is deleted and `<5` active accounts remain. | Confirmed (`ADR-003`) |
-| **FR-AUTH-004** | Apply conservative IP-based rate limiting on `/api/v1/auth/register` to throttle automated bursts without permanently blocking legitimate users sharing network IPs. | Approved (`ADR-003`, `PQ-006`) |
+| **FR-AUTH-004** | Apply conservative IP-based rate limiting on `/api/v1/auth/register` to throttle automated bursts without permanently blocking legitimate users sharing network IPs. | Confirmed (`ADR-003`, `PQ-006`) |
 | **FR-AUTH-005** | Require explicit 18+ age attestation during V1 registration. | Confirmed (`ADR-007`) |
 | **FR-AUTH-006** | Enforce strict user-level data isolation (`user_id` ownership verification) across all APIs, database queries, and signed-URL issuance. | Confirmed (`ADR-003`, `ADR-016`) |
 
@@ -78,7 +78,7 @@ Online apparel shoppers in India face high fit uncertainty, inconsistent sizing,
 | FR-ID | Requirement | Status |
 | :--- | :--- | :--- |
 | **FR-PROF-001** | Allow users to create multiple named personal profiles containing **only their own photographs** during V1 testing, each tagged as `upper_body` or `full_body` framing. | Confirmed (`ADR-007`) |
-| **FR-PROF-002** | Require explicit itemized consent before processing or storing any personal photograph, clearly disclosing persistent storage in India (`ap-south-1`) and ephemeral cross-border inference in Singapore (`asia-southeast1`) during Vertex AI testing. | Confirmed (`ADR-004`, `ADR-020`) |
+| **FR-PROF-002** | Require explicit itemized consent before processing or storing any personal photograph, clearly disclosing persistent storage location (recommended: India `ap-south-1`, pending validation) and ephemeral cross-border inference location (Singapore `asia-southeast1` during Vertex AI testing). | Confirmed / Legal Text Pending (`ADR-004`, `ADR-020`, `LQ-002`) |
 | **FR-PROF-003** | Validate uploaded person photos via automated gates: single standing front-facing person, arms slightly away from torso, face & torso clearly visible, acceptable sharpness/lighting, NSFW/minor-safety pass; allow mirror selfies only when visibility/occlusion gates pass; reject unsuitable photos with actionable instructions. | Confirmed / Pending Gate Tuning (`ADR-007`, `TQ-006`) |
 | **FR-PROF-004** | Precompute and cache reusable person representation artifacts (canonical EXIF-stripped image, pose keypoints, silhouette/face masks) per profile and reuse across compatible garment switches; never hallucinate missing legs/body regions. | Confirmed (`ADR-002`, `ADR-004`, `ADR-007`) |
 | **FR-PROF-005** | Provide built-in sample models for immediate exploration and demos without requiring personal photo upload. | Confirmed (`ADR-004`) |
@@ -97,11 +97,11 @@ Online apparel shoppers in India face high fit uncertainty, inconsistent sizing,
 | FR-ID | Requirement | Status |
 | :--- | :--- | :--- |
 | **FR-TRYON-001** | Support single upper-body garment replacement on the selected profile/sample model using selections confirmed by the user prior to generation. | Confirmed (`ADR-002`, `ADR-009`) |
-| **FR-TRYON-002** | Enforce strict output priority: (1) Facial identity > (2) Body proportions > (3) Skin tone > (4) Overall garment appearance > (5) Small details. Reject/flag severe identity failures. | Proposed Target (`ADR-010`) |
-| **FR-TRYON-003** | Display an `AI-Generated Preview` UI badge on private in-app previews; embed C2PA/IPTC provenance metadata (and visible labeling where legally required) on downloads/exports. | Approved Approach / Legal Review Pending (`ADR-021`, `LQ-001`) |
+| **FR-TRYON-002** | Enforce strict output priority: (1) Facial identity > (2) Body proportions > (3) Skin tone > (4) Overall garment appearance > (5) Small details. Flag or reject severe identity failures based on empirical quality evaluation criteria. | Proposed Target (`ADR-010`, `TQ-016`) |
+| **FR-TRYON-003** | Display an `AI-Generated Preview` UI badge on private in-app previews; embed C2PA/IPTC provenance metadata (and visible labeling where legally required) on downloads/exports. | Proposed Approach / Legal Review Pending (`ADR-021`, `LQ-001`) |
 | **FR-JOB-001** | Execute try-on asynchronously via `Taskiq + Redis` (`JobDispatcher`), tracking lifecycle states (`queued`, `processing`, `moderating`, `retrying`, `succeeded`, `failed`, `timed_out`) with live UI progress. | Confirmed (`ADR-002`, `ADR-022`) |
 | **FR-JOB-002** | Cache successful generations deterministically by `(person_repr_id, garment_id, customization_hash, model_version, generation_settings)` and return cache hits without re-running AI inference. | Confirmed (`ADR-011`) |
-| **FR-JOB-003** | Automatically retry technical failures **once**; expose a manual **Regenerate** action bypassing cache; clearly communicate failures and provide user retry. | Confirmed (`ADR-011`) |
+| **FR-JOB-003** | Propose 1 automatic retry for transient technical failures (pending latency/timeout calibration); expose a manual **Regenerate** action bypassing cache; clearly communicate failures and provide user retry. | Confirmed Retry UX / Proposed 1× Policy (`ADR-011`) |
 | **FR-JOB-004** | Guarantee **unlimited generations** for every active registered user (zero daily, monthly, or total generation limits; zero credit deduction or quota enforcement; zero payment/subscription requirements); technical failures must never penalize users; maintain administrative infrastructure and spend monitoring alerts without automatic budget-based generation shutdown. | Confirmed (`ADR-011`, `ADR-012`, `ADR-013`) |
 | **FR-OUTFIT-001** | Allow users to save generated try-on previews as named Outfits, rename/delete them, reopen them in the studio, and compare 2–3 saved outfits side-by-side. | Confirmed (`ADR-001`, `ADR-009`) |
 
@@ -109,7 +109,7 @@ Online apparel shoppers in India face high fit uncertainty, inconsistent sizing,
 | FR-ID | Requirement | Status |
 | :--- | :--- | :--- |
 | **FR-PRIV-001** | Enforce storage retention: personal photos, representations, saved outfits, and wardrobe garments retained until deleted; **unsaved previews auto-deleted after 7 days**; temporary processing files deleted immediately upon job completion. | Confirmed (`ADR-014`) |
-| **FR-PRIV-002** | Execute permanent deletion within **72 hours** of profile/item/account deletion request: immediately revoke access & signed URLs, purge S3 objects and primary DB rows, record minimal non-PII deletion audit logs, and disclose database backup expiry windows. | Confirmed (`ADR-014`) |
+| **FR-PRIV-002** | Execute permanent deletion within **72 hours** of profile/item/account deletion request: immediately revoke access & signed URLs, purge primary S3 objects (with versioning disabled/24h-expired) and primary DB PII rows, record minimal non-PII deletion audit logs, evaluate KMS DEK crypto-shredding (`TQ-013`), and disclose database backup/PITR expiry windows. | Confirmed Policy / Infra & Legal Review Pending (`ADR-014`, `LQ-002`, `TQ-013`) |
 | **FR-PRIV-003** | Enforce strict zero-training compliance across storage, workers, and Vertex AI inference (`ADR-015`). | Confirmed (`ADR-015`) |
 | **FR-PRIV-004** | Moderate uploaded person/garment images and generated outputs to block NSFW, minor, or abusive content with clear rejection messages. | Confirmed (`ADR-016`) |
 | **FR-API-001** | Expose all backend features via versioned, mobile-ready REST endpoints under `/api/v1/` with JWT + rotating refresh auth, cursor pagination, `Idempotency-Key`, and uniform error envelopes. | Confirmed (`ADR-018`) |
@@ -120,14 +120,14 @@ Online apparel shoppers in India face high fit uncertainty, inconsistent sizing,
 
 | NFR-ID | Category | Measurable Criterion | Stage / Verification Status |
 | :--- | :--- | :--- | :--- |
-| **NFR-PERF-001** | Generation Latency | Preferred `< 15 s`, normal target `10–20 s`, hard timeout `90 s`. Cache hits return `< 1 s`. | **Proposed Target** — pending Vertex AI Singapore & `FASHN VTON v1.5` benchmarks (`TQ-009A/B`). |
-| **NFR-QUAL-001** | Output Resolution | `768 × 1024` preserving aspect ratio without cropping identity features. | **Proposed Target** — native on Vertex AI; requires `FASHN VTON v1.5` spike (`TQ-009B`). |
-| **NFR-SCAL-001** | Concurrency & Scalability | **Testing:** Max 5 active accounts, unlimited generations. **Scalability Baseline:** Maintainable architecture supporting `500–2,000 MAU`, `~500 daily generations`, and `5–10` concurrent jobs via independently scalable AI workers. | **Confirmed Testing / Scalability Planning Baseline** (`ADR-012`, `ADR-013`). |
+| **NFR-PERF-001** | Generation Latency | Proposed targets: preferred `< 15 s`, normal `10–20 s`, hard timeout `90 s`; cache hits targeted `< 1 s`. | **Proposed Target (Benchmark-Dependent)** — pending Vertex AI Singapore & `FASHN VTON v1.5` benchmarks (`TQ-009A/B`). |
+| **NFR-QUAL-001** | Output Resolution | Proposed `768 × 1024` preserving aspect ratio without cropping identity features. | **Proposed Target (Benchmark-Dependent)** — native on Vertex AI; requires `FASHN VTON v1.5` spike (`TQ-009B`). |
+| **NFR-SCAL-001** | Concurrency & Scalability | **Testing:** Max 5 active accounts, unlimited generations. **Scalability Baseline:** Maintainable architecture supporting `500–2,000 MAU`, `~500 daily generations`, and `5–10` concurrent jobs via independently scalable AI workers. | **Confirmed Testing / Planning Baseline (Not Guaranteed Forecast)** (`ADR-012`, `ADR-013`). |
 | **NFR-COST-001** | Cost Monitoring & Alerts | Instrument realistic operating costs (API, GPU, storage, DB, bandwidth) with **administrative spending alerts and monitoring**. **No hard budget restriction** and **no automatic generation shutdown** based solely on exceeding an estimated budget target. | **Confirmed Policy** (`ADR-013`, `TQ-010`). |
-| **NFR-SEC-001** | Image Access & Isolation | 100% private S3 `ap-south-1` storage; `5–15 min` signed URL TTLs; `Cache-Control: private, no-store`; zero permanent public URLs. | **Confirmed Requirement** (`ADR-016`, `ADR-020`). |
-| **NFR-PRIV-001** | Deletion & Retention SLA | Immediate access revocation; temp files purged immediately; unsaved previews purged at 7 days; permanent purge within **72 hours**; 1-year non-PII security logs (Rule 6(1)(e)). | **Confirmed Policy** (`ADR-014`, `LQ-002`, `TQ-013`). |
-| **NFR-REL-001** | Fault Tolerance | Automatic 1× technical retry; idempotent job processing; technical failures and timeouts never penalize users or count as successful generations. | **Confirmed Requirement** (`ADR-011`). |
-| **NFR-AVAIL-001** | Availability *(Proposed)* | Proposed API uptime SLO: `>= 99.0%` during closed testing, `>= 99.5%` commercial; graceful `429 Retry-After` queue backpressure above worker threshold. | **Proposed SLO** (pending owner sign-off in `OPEN_QUESTIONS.md`). |
+| **NFR-SEC-001** | Image Access & Isolation | Private object storage (recommended: AWS S3 `ap-south-1`, pending validation); short-lived signed URLs (`5–15 min` proposed TTL); `Cache-Control: private, no-store`; zero permanent public URLs. | **Confirmed Access Control / Recommended Region** (`ADR-016`, `ADR-020`). |
+| **NFR-PRIV-001** | Deletion & Retention SLA | Immediate access revocation; temp files purged immediately; unsaved previews purged at 7 days; permanent purge across primary S3/DB (and version/multipart cleanup) within **72 hours**; backup expiry disclosed; operational log alignment (preliminary DPDP Rule 6(1)(e) check) verified via external legal review. | **Confirmed Policy / Infra & Legal Review Pending** (`ADR-014`, `LQ-002`, `TQ-013`). |
+| **NFR-REL-001** | Fault Tolerance & Generation Success Rate | Proposed 1× automatic technical retry; idempotent job processing; technical failures never penalize users. Track **Successful Generation Rate** separately from API and provider uptime; baseline pass targets calibrated during testing. | **Confirmed Zero-Penalty Policy / Benchmark-Dependent Retry** (`ADR-011`). |
+| **NFR-AVAIL-001** | Availability *(Provisional SLOs)* | **Provisional Targets (Not Approved SLAs):** API control-plane uptime `>= 99.0%` (testing) and `>= 99.5%` (post-testing); tracked **separately** from external **AI Provider Availability** and **Successful Generation Rate**. Queue backpressure thresholds remain **configurable** and calibrated from capacity evidence (no arbitrary static queue/HTTP 429 cutoff). | **Provisional / Proposed SLO** (pending owner review & `TQ-010` capacity evidence). |
 
 ---
 
@@ -156,7 +156,7 @@ Online apparel shoppers in India face high fit uncertainty, inconsistent sizing,
 4. If one of the 5 active users deletes their account, the slot becomes available for a new signup.
 
 ### Journey 2 — Consent, Self-Portrait Upload & Reusable Representation
-1. User clicks **Add Personal Profile**, enters profile name & framing (`upper_body` or `full_body`), and reviews standalone Rule 5 consent notice (purpose, India S3 storage, Singapore Vertex AI ephemeral inference, zero-training guarantee, 18+ self-portrait confirmation).
+1. User clicks **Add Personal Profile**, enters profile name & framing (`upper_body` or `full_body`), and reviews standalone itemized consent notice (purpose, India S3 storage, Singapore Vertex AI ephemeral inference, zero-training guarantee, 18+ self-portrait confirmation; notice wording pending legal review `LQ-002`).
 2. Client uploads directly to S3 `ap-south-1` via pre-signed `PUT`.
 3. Async validation worker sanitizes (magic-byte check, pixel cap, sandboxed re-encode stripping EXIF/GPS) and runs pose/face/occlusion/blur/NSFW gates.
 4. On pass: computes & caches `person_representation` (`DWPose` + `BiRefNet`). On fail: deletes temp files and returns actionable reason (e.g., *"Arms crossed over chest—please upload a standing front-facing photo with arms slightly away from your torso"*).
@@ -175,7 +175,7 @@ Online apparel shoppers in India face high fit uncertainty, inconsistent sizing,
    - **Cache Hit (unless `force_regenerate=true`):** Immediately returns cached `TryOnResult` + signed URL (`0` GPU cost).
    - **Cache Miss:** Enqueues async job via `JobDispatcher` (`Taskiq + Redis`).
 3. Worker dispatches to `TryOnProvider` (`Vertex AI`), runs post-generation NSFW/safety check, embeds C2PA/IPTC metadata, stores output in S3 `previews/unsaved/` (`7-day` TTL), and marks job `succeeded`.
-4. Transient technical errors auto-retry **once**; `>90 s` marks `timed_out` with a clear retry option. All generations remain unlimited with zero penalties or credit deductions on failures.
+4. Transient technical errors follow the proposed **1× automatic retry** (`ADR-011`); exceeding the proposed `90 s` timeout marks `timed_out` with a clear retry option. All generations remain unlimited with zero penalties on failures.
 
 ### Journey 5 — Save, Compare & 72-Hour Permanent Deletion
 1. Clicking **Save Outfit** physically copies the S3 preview from `previews/unsaved/` to `saved/` and clears `expires_at` before creating `saved_outfits`.
