@@ -1,6 +1,6 @@
 # FitMirror — Architecture Decision Records (`ADR-001` to `ADR-022`)
 
-> **Status:** Stage A Final Stabilization Complete (Discovery Rounds 1–4 complete | `/swarm` research reconciled | Amended ADR history preserved | Premature quotas, credits, payments, and hard budget caps removed | Pending owner review before Stage B).
+> **Status:** Stage A Unrestricted Testing & Quality-First Revision Complete (Discovery Rounds 1–4 complete | `/swarm` research reconciled | Amended ADR history preserved | All account caps, generation quotas, credit/payment systems, and hard budget caps removed from active V1 scope | Future commercial controls deferred | Pending owner review before Stage B).
 >
 > **Documentation Rule:** Every ADR explicitly distinguishes **Confirmed Requirements** from **Proposed Recommendations** and **Pending External / Empirical Validation**. Historical decisions are preserved via explicit **Amendment History** notes rather than silently overwritten.
 
@@ -12,7 +12,7 @@
 | :--- | :--- | :--- | :--- |
 | ADR-001 | Target Market & V1 Product Focus | Confirmed (Amended in Stage A) | Product |
 | ADR-002 | Core Differentiation & Try-On Execution UX | Confirmed (Amended in Stage A) | Product / UX |
-| ADR-003 | Testing-Stage Authentication, Five-Active-User Cap & IP Rate Limiting | Confirmed (Amended) | Auth / Security |
+| ADR-003 | Initial-Release Authentication, Unrestricted Accounts & Security Safeguards | Confirmed (Amended) | Auth / Security |
 | ADR-004 | Personal Photo Upload & Reusable Person Representation | Confirmed | Product / AI |
 | ADR-005 | Garment Input & Cross-Platform URL Import Strategy | Confirmed | Product / Integration |
 | ADR-006 | Phase 2 Documentation Boundary | Confirmed | Governance |
@@ -63,29 +63,27 @@
 
 ---
 
-## ADR-003: Testing-Stage Authentication, Five-Active-User Cap & IP Rate Limiting
-- **Status:** Confirmed (Round 1; Updated in Step 3 Corrections #2/#3 and `PQ-006` Approval)
-- **Context:** Initial closed testing needs low-friction onboarding without OTP, email verification, or OAuth providers, while enforcing a strict 5-account limit and preventing automated signup abuse.
+## ADR-003: Initial-Release Authentication, Unrestricted Accounts & Security Safeguards
+- **Status:** Confirmed (Round 1; Amended in Step 3 Corrections, `PQ-006`, and Unrestricted Testing Revision)
+- **Context:** Initial V1 development and extensive owner-led multi-account, multi-user testing require low-friction onboarding without OTP, email verification, or OAuth providers, while maintaining strict user data isolation and API abuse protection—without any artificial cap on registered accounts.
 - **Options Considered:**
-  1. Full commercial auth (email OTP + Google OAuth) in testing.
-  2. Open email/password signup up to 5 active accounts with database-level atomic enforcement and conservative IP rate limiting (no invite code).
-  3. Open signup gated behind a shared mandatory invite code.
+  1. Full commercial auth (email OTP + Google OAuth) in initial V1.
+  2. Cap registration at 5 active accounts with database-level enforcement.
+  3. Open email/password registration with **no account cap**, strict user isolation, 18+ age gate, and conservative IP-based rate limiting / abuse protection.
 - **Decision:**
   - **Confirmed Requirements:**
-    - Anyone with access to the testing application may register using **email and password** (**no OTP**, **no email verification**, **no Google OAuth or Magic Link**, and **no mandatory invite code**).
-    - Enforce a configurable **maximum of 5 active registered accounts** (`deleted_at IS NULL`) atomically at the backend/database layer (safe under simultaneous registration attempts).
-    - Registration automatically closes once 5 active accounts exist, displaying a clear UI message while allowing existing users to log in.
-    - When an active account is deleted, its registration slot reopens provided fewer than 5 active accounts remain.
-    - Maintain strict data isolation between accounts and restrict access to **adults aged 18+** (`ADR-007`).
-    - Keep the maximum account limit configurable for future expansion; this is a temporary testing-stage restriction, not the permanent commercial auth policy.
-  - **Approved Security Control (`PQ-006`):**
-    - Apply **conservative IP-based registration rate limiting** to throttle suspicious bursts without permanently blocking legitimate users on shared IP networks; the atomic 5-active-account limit remains the authoritative restriction.
-- **Rationale:** Protects open testing endpoints against concurrent race conditions and naive automated slot-squatting without introducing unapproved invite-code friction or blocking Indian shared carrier/Wi-Fi IPs.
-- **Consequences:** Requires serialized PostgreSQL signup lock (`pg_advisory_xact_lock` + `BEFORE INSERT` trigger), `user_identities` abstraction for post-testing OTP/OAuth migration, and tunable sliding-window IP throttling in Redis.
+    - Anyone with access to the application may register using **email and password** (**no OTP**, **no email verification**, **no Google OAuth or Magic Link**, and **no mandatory invite code**).
+    - **No maximum account limit / no active-account cap** in V1 (do not enforce a 5-account cap or replace it with another arbitrary account limit; support unrestricted multi-account testing).
+    - Maintain strict user-level data isolation across all accounts and restrict access to **adults aged 18+** (`ADR-007`).
+  - **Approved Security Controls (`PQ-006`):**
+    - Apply **conservative IP-based registration rate limiting** and API abuse protection to throttle malicious bursts without permanently blocking legitimate users on shared IP networks or restricting legitimate multi-account testing.
+- **Rationale:** Removes artificial account bottlenecks during development and multi-user testing while retaining essential authentication, isolation, and anti-abuse safeguards.
+- **Consequences:** Simplifies PostgreSQL user signup (no serialized 5-user cap lock/trigger needed); retains `user_identities` clean abstraction for optional future auth methods and Redis sliding-window anti-abuse throttling.
 - **Amendment History:**
-  - *Original (Round 1):* Maximum 5 registered accounts with email/password only.
-  - *Amended (Step 3 Review & Corrections #2–#3):* Clarified limit applies strictly to **active** accounts (`deleted_at IS NULL`, reopening slots upon deletion); removed an intermediate shared-invite-code proposal; confirmed open testing registration up to 5 active accounts.
-  - *Amended (`PQ-006` Approval):* Added approved **conservative IP-based registration rate limiting** (throttling suspicious bursts without permanently blocking shared IP users).
+  - *Original (Round 1):* Proposed a maximum of 5 registered accounts with email/password only.
+  - *Amended (Step 3 Review & Corrections #2–#3):* Narrowed the limit to 5 *active* accounts (`deleted_at IS NULL`, reopening slots upon deletion) and removed an intermediate invite-code proposal.
+  - *Amended (`PQ-006` Approval):* Added approved conservative IP-based registration rate limiting.
+  - *Amended (Unrestricted Testing Revision):* **Removed the 5-account restriction completely** (no arbitrary account cap) so extensive multi-account, multi-user, and multi-scenario testing can proceed unhindered while preserving security safeguards.
 
 ---
 
@@ -206,28 +204,30 @@
 
 ---
 
-## ADR-012: Unlimited Testing Usage & Deferred Commercialization Policy
-- **Status:** Confirmed V1 Policy (Round 3; Amended in Step 3 & Stage A Stabilization)
-- **Context:** Building a genuinely accurate, reliable, and intuitive virtual try-on application comes first. Premature quotas, credit deductions, payment gateways, and subscription tiers add engineering complexity and interfere with thorough product testing.
+## ADR-012: Unrestricted V1 Usage & Deferred Commercialization Policy
+- **Status:** Confirmed V1 Policy (Round 3; Amended in Step 3, Stage A Stabilization & Unrestricted Revision)
+- **Context:** Building and thoroughly testing an accurate, reliable, and intuitive virtual try-on application comes first. Any account caps, generation quotas, credit systems, payment requirements, or subscription tiers interfere with development and multi-scenario testing.
 - **Options Considered:**
-  1. Enforce 5 generations/user/day and design/wire credit ledgers, quotas, and billing hooks during V1 development.
-  2. Guarantee **unlimited generations** for all registered testing accounts (max 5 active), remove all quotas, credit systems, and payment requirements from active V1 scope, and defer monetization until after core product validation.
+  1. Enforce daily/monthly/total generation limits, account caps, or credit/billing hooks in V1.
+  2. Guarantee **unlimited generations and unrestricted accounts** in V1, remove all quotas, credit systems, and payment/subscription requirements from active V1 scope, and keep future commercial features strictly disabled/deferred.
 - **Decision:**
-  - **Confirmed V1 Testing Policy (Maximum 5 Active Accounts):**
-    - **Generations per user: Unlimited** (no daily, monthly, or total generation limits).
+  - **Confirmed V1 Policy:**
+    - **No account cap** (`ADR-003` amended): multiple registered accounts and multiple profiles per account are fully supported.
+    - **Generations per user: Unlimited** (no daily, monthly, or total generation limits; no per-user usage restrictions).
     - **No payment or subscription system** in V1.
-    - **No credit system, credit deduction, or quota enforcement** in V1.
-    - **Manual regeneration** and **cached-result reuse** remain available freely.
+    - **No credit system, credit deduction, reservation, or rollback mechanism** in V1.
+    - **Manual regeneration**, **cached-result reuse**, and **concurrent / repeated generation testing** remain available freely.
     - **Technical failures and timeouts** must never penalize users.
-    - **Administrative GPU/API spending alerts and infrastructure monitoring** remain enabled strictly for operational visibility, not as user-facing generation restrictions.
-  - **Future Commercial Considerations (Explicitly Deferred — Not Active V1 Scope):**
-    - Commercial monetization (e.g., Freemium, monthly subscriptions, or optional credit packs) will be evaluated *only after* core V1 accuracy, reliability, and UX are successfully built and tested.
-- **Rationale:** Keeps V1 engineering, database schema, and UX laser-focused on identity preservation, garment fidelity, reliability, and speed.
-- **Consequences:** Zero quota/credit/payment tables or endpoints in V1 (`DATABASE_SCHEMA.md` and `API_SPECIFICATION.md` remain focused exclusively on core try-on workflows).
+    - **Administrative GPU/API spending alerts and infrastructure monitoring** remain enabled strictly for operational visibility, not as user-facing restrictions.
+  - **FUTURE COMMERCIAL FEATURES — DISABLED / DEFERRED:**
+    - Any future commercial controls (Freemium tiers, monthly subscriptions, credit packs, usage quotas, billing/payment workflows, or account caps) remain **inactive, unimplemented, and non-mandatory** for V1 architecture until explicitly authorized by the product owner after core V1 development and testing.
+- **Rationale:** Keeps V1 engineering, database schema, APIs, and UX laser-focused on identity preservation, garment fidelity, reliability, and unrestricted testing.
+- **Consequences:** Zero quota, credit, payment, or subscription tables/endpoints in V1 (`DATABASE_SCHEMA.md` and `API_SPECIFICATION.md` remain focused exclusively on core try-on workflows).
 - **Amendment History:**
   - *Original (Round 3):* Proposed a 5 successful generations/user/day testing limit and Freemium/Pro/Credit-Pack subsystem readiness.
   - *Amended (Step 3 Correction #1):* Replaced the 5/day cap with **unlimited generations** for the 5 active test users.
   - *Amended (Stage A Stabilization):* Removed disabled quota/credit ledger scaffolding and commercial pricing mechanics from active V1 scope entirely, keeping monetization strictly deferred.
+  - *Amended (Unrestricted Testing Revision):* Removed the 5-active-account cap reference as well (`ADR-003`) and grouped all future commercial concepts strictly under **FUTURE COMMERCIAL FEATURES — DISABLED / DEFERRED**.
 
 ---
 
@@ -244,8 +244,8 @@
     - **Never** impose user-facing generation limits, daily/total quotas, or automatic generation shutdown based solely on reaching an estimated budget target.
     - Any emergency infrastructure shutdown must be an explicitly documented operational safeguard (e.g., runaway loop protection), never a user generation quota.
   - **Capacity & Scalability Planning Assumptions (Not Guaranteed Forecasts):**
-    - **Testing Stage:** 5 active registered accounts with unlimited generations.
-    - **Post-Testing Scale Target:** Architecture supports `500–2,000 MAU`, `~500 daily generations`, and `5–10 concurrent jobs` via independently scalable AI workers without re-architecture. Queue backpressure thresholds remain **configurable** and calibrated from empirical capacity evidence rather than arbitrary fixed thresholds.
+    - **V1 Testing & Multi-Account Usage:** Unrestricted registered accounts, multiple profiles per account, repeated/concurrent generations, and extensive quality/latency/failure-recovery testing.
+    - **Scalability Baseline:** Architecture supports `500–2,000 MAU`, `~500 daily generations`, and `5–10 concurrent jobs` via independently scalable AI workers without re-architecture. Queue backpressure thresholds remain **configurable** and calibrated from empirical capacity evidence rather than arbitrary fixed thresholds.
 - **Rationale:** Ensures infrastructure choices optimize for identity fidelity, `10–20s` latency targets, and reliability while maintaining full transparency into actual operating costs.
 - **Consequences:** `TECHNOLOGY_DECISIONS.md` documents realistic Low / Expected / High operating cost scenarios strictly for informational monitoring rather than pass/fail architecture gates.
 - **Amendment History:**
@@ -327,9 +327,9 @@
 - **Context:** `/swarm` Agent 2 verified that `CatVTON`, `IDM-VTON`, `OOTDiffusion`, and `Leffa` carry `CC BY-NC*` weights and/or `VITON-HD`/`DressCode` non-commercial dataset restrictions. Meanwhile, Google Vertex AI `virtual-try-on-001` provides native `768×1024` in Singapore (`asia-southeast1`) with zero cold starts—but has a verified **March 15, 2027 retirement date**—while `FASHN VTON v1.5` (`Apache-2.0`, proprietary dataset, `segmentation_free=True`) offers pixel-space quality and full deployment control if `fashn-human-parser` (NVIDIA SegFormer NC) is stripped and `768×1024` quality passes benchmarking.
 - **Options Considered:**
   1. Self-host `FASHN VTON v1.5` immediately from Day 1 of testing.
-  2. Start 5-user testing on Vertex AI `virtual-try-on-001` (`asia-southeast1`) behind a `TryOnProvider` abstraction while running a parallel `FASHN VTON v1.5` L4/A10G benchmark spike focused on quality, identity preservation, and latency.
+  2. Start V1 testing on Vertex AI `virtual-try-on-001` (`asia-southeast1`) behind a `TryOnProvider` abstraction while running a parallel `FASHN VTON v1.5` L4/A10G benchmark spike focused on quality, identity preservation, and latency.
 - **Decision:** Adopt **Option 2 (Hybrid)** as the recommended path subject to empirical benchmarking and governance verification, paired with an `Apache-2.0`/`MIT` auxiliary stack (`DWPose ONNX`, `MediaPipe`, `OpenCV YuNet`, `BiRefNet`, `Grounded-SAM-2`, `Florence-2`, `Marqo`/`Falconsai` NSFW — each pending `TQ-004` transitive dependency audit) and strict exclusion of all `CC BY-NC*` and `AGPL-3.0` (`NudeNet`, `Ultralytics YOLO`) dependencies. Verify Vertex AI Singapore CDPA zero-training/retention terms (`TQ-009A`) before processing real user photos.
-- **Rationale:** De-risks 5-user testing latency and cold starts immediately, preserves strict identity/proportion fidelity, and ensures technical independence ahead of `virtual-try-on-001`'s March 15, 2027 retirement.
+- **Rationale:** De-risks initial V1 latency and cold starts immediately, preserves strict identity/proportion fidelity, and ensures technical independence ahead of `virtual-try-on-001`'s March 15, 2027 retirement.
 - **Consequences:** Requires `TryOnProvider` adapter interface, parallel Phase 3 benchmark milestone evaluating quality/latency/VRAM/cost, and strict CI license-audit checks (ensuring `fashn-human-parser` is excluded via `--no-deps` or custom packaging).
 - **Amendment History:**
   - *Original (Step 3 Decision #1):* Positioned `FASHN VTON v1.5` benchmark primarily around commercial unit-cost optimization.

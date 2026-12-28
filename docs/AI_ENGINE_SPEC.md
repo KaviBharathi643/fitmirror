@@ -1,6 +1,6 @@
 # FitMirror — AI Engine & Inference Pipeline Specification (`AI_ENGINE_SPEC.md`)
 
-> **Status:** Stage A Final Stabilization Complete (Stage B documents not yet generated).
+> **Status:** Stage A Unrestricted Testing & Quality-First Revision Complete (Stage B documents not yet generated).
 >
 > **Honesty & Verification Boundary:** Proposed resolution (`768×1024`), latency targets (`<15s` / `10–20s` / `<1s` cache), `90s` timeout, proposed `1×` retry, optional face-preservation blending, and AI provider selections (`Vertex AI` vs. `FASHN VTON v1.5`) are **proposed or benchmark-dependent—not verified production guarantees (`TQ-006`, `TQ-007`, `TQ-009A`, `TQ-009B`, `TQ-016`)**. FitMirror never claims that face blending or similarity metrics guarantee identity preservation, nor does it guarantee sleeve folding, layering, or micro-logo reproduction.
 

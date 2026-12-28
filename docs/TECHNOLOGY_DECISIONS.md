@@ -1,8 +1,8 @@
 # FitMirror — Technology Decisions & Cost Analysis (`TECHNOLOGY_DECISIONS.md`)
 
-> **Status:** Stage A Final Stabilization Complete (Stage B documents not yet generated).
+> **Status:** Stage A Unrestricted Testing & Quality-First Revision Complete (Stage B documents not yet generated).
 >
-> **Verification & Priority Standard:** Every stack selection below is classified strictly as **(1) Confirmed**, **(2) Recommended — Pending Validation**, **(3) Pending Empirical Benchmark**, or **(4) Pending Legal / Licensing Verification**. Unverified cloud prices, third-party latency benchmarks, and regional residency options are planning assumptions/recommendations—never mandatory requirements. Technology choices prioritize **facial identity preservation, body proportions, garment fidelity, reliability, and UX** (`ADR-010`, `ADR-012`, `ADR-013`).
+> **Verification & Priority Standard:** Every stack selection below is classified strictly as **(1) Confirmed**, **(2) Recommended — Pending Validation**, **(3) Pending Empirical Benchmark**, or **(4) Pending Legal / Licensing Verification**. Unverified cloud prices, third-party latency benchmarks, and regional residency options are planning assumptions/recommendations—never mandatory requirements. Technology choices prioritize **facial identity preservation, body proportions, garment fidelity, reliability, extensive unrestricted testing, and UX** (`ADR-010`, `ADR-012`, `ADR-013`). Testing policy maintains: **no account cap**, **unlimited generations per user** (no daily/monthly/total quota), no payment/subscription/credit system, and **no hard budget cap or automatic budget-based shutdown**—with administrative cost monitoring and alerts enabled (`ADR-003`, `ADR-012`, `ADR-013`).
 
 ---
 
@@ -12,7 +12,7 @@
 | :--- | :--- | :--- | :--- |
 | **Frontend** | React 19 + Vite 6 + TypeScript + Tailwind CSS + Zustand | **1. Confirmed** | Phase 1 validated baseline (`ADR-018`) |
 | **Backend Framework** | Python 3.11+ + FastAPI | **1. Confirmed** | Modular monolith `/api/v1/` (`ADR-018`) |
-| **Database & Migrations** | PostgreSQL 16 + SQLAlchemy 2.0 (async) + Alembic | **1. Confirmed** | Atomic 5-user cap & ACID state (`ADR-003`) |
+| **Database & Migrations** | PostgreSQL 16 + SQLAlchemy 2.0 (async) + Alembic | **1. Confirmed** | ACID consistency across users, profiles, garments, job states & deletions (`ADR-003`, `ADR-014`) |
 | **Background CPU Queue** | Taskiq + Redis behind `JobDispatcher` | **1. Confirmed** | Async queue abstraction (`ADR-022`) |
 | **Deployment Topology** | Dockerized Modular Monolith + Independent GPU/AI Workers | **2. Recommended — Pending Validation** | Queue backpressure & container validation (`TQ-010`) |
 | **AI Runtime Framework** | PyTorch (`>=2.0`) + ONNX Runtime | **2. Recommended — Pending Validation** | Container snapshot & CUDA sizing (`TQ-009B`) |
@@ -48,7 +48,7 @@
 
 | Option | License (Verified) | Advantages | Disadvantages | Ops / Cost Impact | Recommendation |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **PostgreSQL 16 + SQLAlchemy 2.0 (async) + Alembic** | PostgreSQL License (Permissive); MIT (SQLAlchemy, Alembic) | Strict ACID transactions + `pg_advisory_xact_lock` + `BEFORE INSERT` triggers guarantee atomic 5-active-user cap (`ADR-003`) and clean integrity across profiles, garments, job states, and 72h deletions (`ADR-014`); rich partial indexes & JSONB for job metadata. | Backup PITR retention (1–35 days) requires crypto-shredding/disclosure alignment for 72h deletion (`ADR-014`). | `db.t4g.micro` (`~$15–$18/mo` Mumbai est.) testing; `db.t4g.small` (`~$31–$38/mo` est.) scaled load. | **Recommended** |
+| **PostgreSQL 16 + SQLAlchemy 2.0 (async) + Alembic** | PostgreSQL License (Permissive); MIT (SQLAlchemy, Alembic) | Strict ACID transactions + relational integrity across users, profiles, garments, job states, and 72h deletions (`ADR-014`); rich partial indexes & JSONB for job metadata. | Backup PITR retention (1–35 days) requires crypto-shredding/disclosure alignment for 72h deletion (`ADR-014`). | `db.t4g.micro` (`~$15–$18/mo` Mumbai est.) initial testing; `db.t4g.small` (`~$31–$38/mo` est.) scaled load. | **Recommended** |
 | **MySQL 8** | GPLv2 (Server) / FOSS | Widely supported. | Lacks PostgreSQL's transactional DDL/partial index richness and lightweight `pg_advisory_xact_lock` ergonomics. | Similar RDS pricing. | Not Selected |
 | **MongoDB / DynamoDB** | SSPL (MongoDB) / Proprietary (Dynamo) | Flexible documents. | Harder relational integrity across users, profiles, consent records, multi-slot garments, and deletion cascades; SSPL restriction on self-hosted Mongo. | Variable / vendor lock-in. | Not Selected |
 
@@ -125,14 +125,14 @@
 - **E2E Networks (India):** L4 `₹49/hr` (`~$0.57–$0.59/hr`, `~$423/mo` 24/7).
 - **Modal (US/EU Serverless w/ `@modal.enter(snap=True)`):** L4 `$0.000206/s` (`~$0.0041–$0.0047/gen` est. at 14 s + 15% retry overhead); `$30/mo` Starter credit.
 
-### 9.2 Informational Operating Cost Profiles — Testing Stage (5 Active Accounts, Unlimited Generations)
+### 9.2 Informational Operating Cost Profiles — Initial Unrestricted Testing (No Account Cap, Unlimited Generations)
 *Assumes reliable Mumbai control plane (`t4g.small` API/Taskiq ~$15 + managed Postgres ~$15–$18 + Valkey/Redis ~$0–$10 + S3 `ap-south-1` `<$1`) = **`~$30–$44/mo` fixed baseline** + Vertex AI usage.*
 
-| Usage Profile | Assumed Testing Volume (Unlimited Policy) | Vertex AI (`~$0.06/gen`) | Fixed Mumbai Control Plane + S3 | Estimated Monthly Operating Cost | Operational Action |
+| Usage Profile | Assumed Testing Volume (Unrestricted Multi-Account Policy) | Vertex AI (`~$0.06/gen`) | Fixed Mumbai Control Plane + S3 | Estimated Monthly Operating Cost | Operational Action |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Low** | 250 successful gens/mo (~8/day) | `$15.00` | `$32.00` | **`~$47 / mo`** | Normal monitoring. |
 | **Expected** | 750 successful gens/mo (~25/day) | `$45.00` | `$42.00` | **`~$87 / mo`** | Normal monitoring. |
-| **High (Heavy QA Spike)** | 2,000+ successful gens/mo (~66+/day across 5 testers) | `$120.00+` | `$46.00` | **`~$166+ / mo`** | Sends **Admin Billing Alert** for visibility only (**no user generation cutoff, no quota enforcement**). |
+| **High (Heavy Multi-Account QA Spike)** | 2,000+ successful gens/mo (~66+/day across test accounts) | `$120.00+` | `$46.00` | **`~$166+ / mo`** | Sends **Admin Billing Alert** for visibility only (**no user generation cutoff, no account cap, no quota enforcement**). |
 
 ### 9.3 Informational Operating Cost Profiles — Scaled Production (`500–2,000 MAU`, `~500/day` = `15,000/mo`, `5–10` Concurrent Jobs)
 *Sized for reliable `<15–20 s` India latency and `5–10` concurrent bursts (without forcing quality compromises around artificial budget ceilings):*

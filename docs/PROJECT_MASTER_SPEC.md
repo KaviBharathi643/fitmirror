@@ -1,6 +1,6 @@
 # FitMirror — Master Product & Requirements Specification (`PROJECT_MASTER_SPEC.md`)
 
-> **Status:** Stage A Final Stabilization Complete (Discovery Rounds 1–4 complete | `/swarm` research reconciled | `ADR-001`–`ADR-022` & `PQ-006` incorporated | Provisional SLOs, proposed targets, and legal/benchmark assumptions separated from confirmed requirements | Stage B documents awaiting review & approval).
+> **Status:** Stage A Unrestricted Testing & Quality-First Revision Complete (Discovery Rounds 1–4 complete | `/swarm` research reconciled | `ADR-001`–`ADR-022` & `PQ-006` incorporated | All account caps, generation quotas, credit/payment systems, and hard budget caps removed | Future commercial controls explicitly deferred | Stage B documents awaiting review & approval).
 >
 > **Scope Boundary:** This document specifies V1 product requirements, user journeys, business rules, and acceptance criteria. Confirmed decisions are explicitly separated from proposed recommendations and unbenchmarked targets.
 
@@ -20,7 +20,7 @@ Online apparel shoppers in India face high fit uncertainty, inconsistent sizing,
 3. **Reusable Person Representation & Fast Outfit Switching:** Eliminate repeated photo uploads and redundant preprocessing across garment switches (`ADR-002`, `ADR-004`).
 4. **Friendly, Responsive UI/UX:** Deliver an intuitive, responsive web interface with clear upload validation, async progress tracking, and simple save/compare workflows (`ADR-002`, `ADR-018`).
 5. **Privacy-by-Design & Zero Training:** Maintain strict private storage, short-lived signed URLs, 72-hour permanent deletion, and a zero-training guarantee (`ADR-014`–`ADR-016`).
-6. **Reliability & Operational Observability:** Instrument generation quality, success rate, latency, queue health, and operating costs without imposing premature user quotas or commercial restrictions (`ADR-001`, `ADR-012`, `ADR-013`).
+6. **Reliability & Operational Observability:** Instrument generation quality, success rate, latency, queue health, and operating costs without imposing artificial account limits, user quotas, or commercial restrictions (`ADR-001`, `ADR-003`, `ADR-012`, `ADR-013`).
 
 ---
 
@@ -32,18 +32,19 @@ Online apparel shoppers in India face high fit uncertainty, inconsistent sizing,
 - **Commercialization & B2B:** Monetization, pricing tiers, quotas, and B2B retailer integrations are **explicitly deferred** until the core V1 application is built, tested, and validated.
 
 ### 2.2 V1 Supported Scope
-- **Testing-Stage Authentication:** Open email + password registration up to **5 active accounts** (reopening deleted slots), no OTP/email verification/OAuth, no invite code, conservative IP-based registration rate limiting (`ADR-003`).
-- **Age & Portrait Scope (Testing):** Adults **18+ only**, **self-portraits only** (`ADR-007`).
+- **Initial Authentication:** Open email + password registration with **no account cap**, no OTP/email verification/OAuth, no invite code, conservative IP-based registration rate limiting, and strict user data isolation (`ADR-003`).
+- **Age & Portrait Scope (Testing):** Adults **18+ only**, **self-portraits only** (`ADR-007`), supporting multiple accounts and multiple personal profiles per account.
 - **Supported Try-On Garments (`ADR-008`):** Upper-body tops only — **T-shirts, Shirts, Polo shirts, Sweatshirts**.
 - **Supported Profile Framing:** Distinct `upper_body` and `full_body` personal profiles (1 clear front-facing standing photo each; gated mirror selfies allowed), with built-in sample models for demos (`ADR-004`, `ADR-007`).
-- **Core Workflows:** Single upper-body try-on generation, fast garment switching via cached representations & deterministic output cache, manual Regenerate, 1 auto-retry on technical errors, Save Outfit, Compare Outfits, Wardrobe management, URL import with manual upload fallback, Profile, and 72h deletion (`ADR-008`–`ADR-014`).
+- **Core Workflows & Extensive Testing Capabilities:** Single upper-body try-on generation, fast garment switching via cached representations & deterministic output cache, unlimited generations, manual Regenerate, concurrent & repeated generation requests, varying resolution/quality test inputs, failure/recovery verification, Save Outfit, Compare Outfits, Wardrobe management, URL import with manual upload fallback, Profile, and 72h deletion (`ADR-008`–`ADR-014`).
 - **Mobile-Ready API:** Client-agnostic `/api/v1/` REST contracts ready for future iOS/Android apps (`ADR-018`).
 
 ### 2.3 Explicit V1 Exclusions
 - **No** jackets, blazers, formal trousers, jeans, chinos, dresses, sarees, footwear, or accessories in live AI try-on (usable unsupported items may be saved to Wardrobe clearly badged as try-on unavailable per `ADR-008`).
 - **No** sleeve folding, tucked/untucked toggling, blazer open/closed/buttoned edits, multi-garment layering, or simultaneous top+bottom swaps (`ADR-009`).
 - **No** third-party portrait uploads (friends/family/partners) during initial V1 testing (`ADR-007`).
-- **No** payment systems, subscriptions, credit systems, credit deductions, or daily/monthly/total generation quotas in V1 (`ADR-003`, `ADR-012`).
+- **No** maximum account limits or arbitrary registration caps (`ADR-003`).
+- **No** payment systems, subscriptions, credit systems, credit reservations/deductions/rollbacks, or daily/monthly/total generation quotas in V1 (`ADR-012`).
 - **No** automatic generation shutdown based on reaching an estimated budget target (`ADR-013`).
 - **No** dependency on scraping Amazon.in, Flipkart, or Myntra (`ADR-005`).
 - **No** mobile app build, size recommendation engine, public social sharing, or live video try-on in V1 (`ADR-017`, `ADR-018`).
@@ -55,10 +56,11 @@ Online apparel shoppers in India face high fit uncertainty, inconsistent sizing,
 
 | Role | Description | Key Permissions & Constraints |
 | :--- | :--- | :--- |
-| **Registered Testing User (V1 Active)** | Individual shopper registered via email + password (1 of max 5 active testing accounts; 18+). | Register/login via email+password; manage own self-portrait profiles; upload/import garments; run **unlimited** try-ons (no daily/monthly/total caps, no credit deduction); manually regenerate or reuse cached looks freely; save/rename/delete outfits; compare outfits; request permanent profile/item/account deletion. Cannot access other users' data, admin telemetry, or third-party portrait uploads. |
-| **System Admin / Operator** | Internal engineering/operations administrator. | Configure `MAX_REGISTERED_USERS`; monitor infrastructure health, queue depth, generation quality/latency metrics, and administrative GPU/API spend alerts (without user-facing quota shutdowns); review moderation escalations and deletion audit verifications without inspecting private images unnecessarily (`ADR-012`–`ADR-016`). |
+| **Registered User (V1)** | Individual user registered via email + password (18+; unrestricted account creation). | Register/login via email+password; create multiple personal self-portrait profiles; upload/import garments; run **unlimited** try-ons (no daily/monthly/total caps, no credit deduction); manually regenerate, run concurrent/repeated generations, or reuse cached looks freely; save/rename/delete outfits; compare outfits; request permanent profile/item/account deletion. Cannot access other users' data, admin telemetry, or third-party portrait uploads. |
+| **System Admin / Operator** | Internal engineering/operations administrator. | Monitor infrastructure health, queue depth, generation quality/latency metrics, and administrative GPU/API spend alerts (without user-facing account/quota shutdowns); review moderation escalations and deletion audit verifications without inspecting private images unnecessarily (`ADR-012`–`ADR-016`). |
 
-*Deferred Note:* Future commercial user tiers (e.g., Free/Pro/Credit-Pack shoppers) are excluded from active V1 roles and will be defined only after V1 product validation (`ADR-012`).
+### `FUTURE COMMERCIAL FEATURES — DISABLED / DEFERRED` (Not Active V1 Scope)
+Future commercial roles and controls (such as Free/Pro/Credit-Pack shopper tiers, payment/subscription workflows, credit reservation/rollback, usage quotas, and account caps) are **strictly inactive, unimplemented, and non-mandatory** for V1 architecture until explicitly authorized by the product owner (`ADR-012`).
 
 ---
 
@@ -67,9 +69,9 @@ Online apparel shoppers in India face high fit uncertainty, inconsistent sizing,
 ### 4.1 Authentication & Access Control (`FR-AUTH`)
 | FR-ID | Requirement | Status |
 | :--- | :--- | :--- |
-| **FR-AUTH-001** | Support email and password registration and login during testing without OTP, email verification, Google OAuth, Magic Links, or mandatory invite codes. | Confirmed (`ADR-003`) |
-| **FR-AUTH-002** | Enforce a configurable `MAX_REGISTERED_USERS` limit (default `5` active accounts where `deleted_at IS NULL`) atomically at the PostgreSQL layer, safe against concurrent registration requests. | Confirmed (`ADR-003`) |
-| **FR-AUTH-003** | Automatically close new registrations once 5 active accounts exist and display a clear "Registration Closed" message while allowing existing users to log in. Reopen a slot automatically when an active account is deleted and `<5` active accounts remain. | Confirmed (`ADR-003`) |
+| **FR-AUTH-001** | Support open email and password registration and login during initial V1 without OTP, email verification, Google OAuth, Magic Links, mandatory invite codes, or arbitrary account caps. | Confirmed (`ADR-003`) |
+| **FR-AUTH-002** | **Superseded / Removed (`ADR-003` Amendment):** Prior 5-active-account cap and `REGISTRATION_CLOSED` limit removed completely; do not enforce any maximum account cap in V1. | Superseded (`ADR-003`) |
+| **FR-AUTH-003** | **Superseded / Removed (`ADR-003` Amendment):** Registration remains open for valid requests (subject only to anti-abuse rate limiting and 18+ attestation). | Superseded (`ADR-003`) |
 | **FR-AUTH-004** | Apply conservative IP-based rate limiting on `/api/v1/auth/register` to throttle automated bursts without permanently blocking legitimate users sharing network IPs. | Confirmed (`ADR-003`, `PQ-006`) |
 | **FR-AUTH-005** | Require explicit 18+ age attestation during V1 registration. | Confirmed (`ADR-007`) |
 | **FR-AUTH-006** | Enforce strict user-level data isolation (`user_id` ownership verification) across all APIs, database queries, and signed-URL issuance. | Confirmed (`ADR-003`, `ADR-016`) |
@@ -102,7 +104,7 @@ Online apparel shoppers in India face high fit uncertainty, inconsistent sizing,
 | **FR-JOB-001** | Execute try-on asynchronously via `Taskiq + Redis` (`JobDispatcher`), tracking lifecycle states (`queued`, `processing`, `moderating`, `retrying`, `succeeded`, `failed`, `timed_out`) with live UI progress. | Confirmed (`ADR-002`, `ADR-022`) |
 | **FR-JOB-002** | Cache successful generations deterministically by `(person_repr_id, garment_id, customization_hash, model_version, generation_settings)` and return cache hits without re-running AI inference. | Confirmed (`ADR-011`) |
 | **FR-JOB-003** | Propose 1 automatic retry for transient technical failures (pending latency/timeout calibration); expose a manual **Regenerate** action bypassing cache; clearly communicate failures and provide user retry. | Confirmed Retry UX / Proposed 1× Policy (`ADR-011`) |
-| **FR-JOB-004** | Guarantee **unlimited generations** for every active registered user (zero daily, monthly, or total generation limits; zero credit deduction or quota enforcement; zero payment/subscription requirements); technical failures must never penalize users; maintain administrative infrastructure and spend monitoring alerts without automatic budget-based generation shutdown. | Confirmed (`ADR-011`, `ADR-012`, `ADR-013`) |
+| **FR-JOB-004** | Guarantee **unlimited generations** for every registered user (zero daily, monthly, or total generation limits; zero credit reservation/deduction/rollback or quota enforcement; zero payment/subscription requirements); technical failures must never penalize users; maintain administrative infrastructure and spend monitoring alerts without automatic budget-based generation shutdown. | Confirmed (`ADR-011`, `ADR-012`, `ADR-013`) |
 | **FR-OUTFIT-001** | Allow users to save generated try-on previews as named Outfits, rename/delete them, reopen them in the studio, and compare 2–3 saved outfits side-by-side. | Confirmed (`ADR-001`, `ADR-009`) |
 
 ### 4.5 Privacy, Retention, Deletion & API (`FR-PRIV`, `FR-API`)
@@ -122,7 +124,7 @@ Online apparel shoppers in India face high fit uncertainty, inconsistent sizing,
 | :--- | :--- | :--- | :--- |
 | **NFR-PERF-001** | Generation Latency | Proposed targets: preferred `< 15 s`, normal `10–20 s`, hard timeout `90 s`; cache hits targeted `< 1 s`. | **Proposed Target (Benchmark-Dependent)** — pending Vertex AI Singapore & `FASHN VTON v1.5` benchmarks (`TQ-009A/B`). |
 | **NFR-QUAL-001** | Output Resolution | Proposed `768 × 1024` preserving aspect ratio without cropping identity features. | **Proposed Target (Benchmark-Dependent)** — native on Vertex AI; requires `FASHN VTON v1.5` spike (`TQ-009B`). |
-| **NFR-SCAL-001** | Concurrency & Scalability | **Testing:** Max 5 active accounts, unlimited generations. **Scalability Baseline:** Maintainable architecture supporting `500–2,000 MAU`, `~500 daily generations`, and `5–10` concurrent jobs via independently scalable AI workers. | **Confirmed Testing / Planning Baseline (Not Guaranteed Forecast)** (`ADR-012`, `ADR-013`). |
+| **NFR-SCAL-001** | Concurrency & Scalability | **V1 Testing:** Unrestricted registered accounts, multiple profiles/user, unlimited concurrent/repeated generations. **Scalability Baseline:** Maintainable architecture supporting `500–2,000 MAU`, `~500 daily generations`, and `5–10` concurrent jobs via independently scalable AI workers. | **Confirmed Testing / Planning Baseline (Not Guaranteed Forecast)** (`ADR-012`, `ADR-013`). |
 | **NFR-COST-001** | Cost Monitoring & Alerts | Instrument realistic operating costs (API, GPU, storage, DB, bandwidth) with **administrative spending alerts and monitoring**. **No hard budget restriction** and **no automatic generation shutdown** based solely on exceeding an estimated budget target. | **Confirmed Policy** (`ADR-013`, `TQ-010`). |
 | **NFR-SEC-001** | Image Access & Isolation | Private object storage (recommended: AWS S3 `ap-south-1`, pending validation); short-lived signed URLs (`5–15 min` proposed TTL); `Cache-Control: private, no-store`; zero permanent public URLs. | **Confirmed Access Control / Recommended Region** (`ADR-016`, `ADR-020`). |
 | **NFR-PRIV-001** | Deletion & Retention SLA | Immediate access revocation; temp files purged immediately; unsaved previews purged at 7 days; permanent purge across primary S3/DB (and version/multipart cleanup) within **72 hours**; backup expiry disclosed; operational log alignment (preliminary DPDP Rule 6(1)(e) check) verified via external legal review. | **Confirmed Policy / Infra & Legal Review Pending** (`ADR-014`, `LQ-002`, `TQ-013`). |
@@ -131,29 +133,26 @@ Online apparel shoppers in India face high fit uncertainty, inconsistent sizing,
 
 ---
 
-## 6. V1 Core Focus (Testing Stage) vs. Deferred Future Considerations
+## 6. V1 Unrestricted Focus vs. `FUTURE COMMERCIAL FEATURES — DISABLED / DEFERRED`
 
-| Dimension | V1 Active Scope (Quality & Reliability First) | Post-V1 & Future Commercial Considerations (Explicitly Deferred) |
+| Dimension | V1 Active Scope (Quality, Reliability & Unrestricted Testing) | `FUTURE COMMERCIAL FEATURES — DISABLED / DEFERRED` (Not Active Architecture) |
 | :--- | :--- | :--- |
-| **Authentication** | Email + password; 18+ declaration; no OTP/OAuth; no invite code; conservative IP rate limit | Optional upgrade to email/phone OTP & Google/Apple OAuth via `user_identities` |
-| **Account Limit** | Max **5 active accounts** (`deleted_at IS NULL`; deleted slots reopen) | Limit lifted / configurable when opening public access (`MAX_REGISTERED_USERS`) |
-| **Generation Policy** | **Unlimited generations/user**; no daily/monthly/total limits; no credit deduction; free manual regenerate & cache reuse | Commercial plans/quotas (if introduced) evaluated **only after** V1 quality & UX validation (`ADR-012`) |
-| **Payment System** | **None** | Payment integration deferred until post-validation commercialization |
+| **Authentication** | Open email + password; 18+ declaration; no OTP/OAuth; no invite code; conservative IP rate limit | Optional upgrade to email/phone OTP & Google/Apple OAuth via `user_identities` |
+| **Account Limits** | **None** — unrestricted registered accounts and multiple profiles per account (`ADR-003`) | Any future access/tier limits remain disabled and unauthorized |
+| **Generation Policy** | **Unlimited generations/user**; no daily/monthly/total limits; no credit deduction; free manual regenerate & concurrent/repeated testing | Commercial plans/quotas/credits (if ever introduced) remain inactive until explicitly authorized (`ADR-012`) |
+| **Payment & Subscriptions** | **None** | Payment/subscription workflows disabled and excluded from V1 |
 | **Cost & Infrastructure** | Quality-first sizing + administrative spend alerts; **no hard budget cap or auto-shutdown** | Scale independently for `500–2,000 MAU`, `~500/day`, `5–10` concurrent jobs (`ADR-013`) |
 | **AI Engine** | Google Vertex AI `virtual-try-on-001` (`asia-southeast1`) + parallel `FASHN VTON v1.5` quality/latency benchmark | Production cutover to best-performing clean-licensed engine (mandatory before Mar 15, 2027 Vertex retirement) |
 | **Portrait Scope** | Adults 18+, **self-portraits only** | Evaluate third-party portraits only after consent & grievance ops (`LQ-003`) |
 
 ---
 
-## 7. Core User Journeys & Business Rules
+## 7. Core User Journeys & Testing Scenarios
 
-### Journey 1 — Testing Registration & 5-Active-Account Gate
+### Journey 1 — Open Registration & Security Safeguards
 1. User opens FitMirror and submits email, password, and 18+ age confirmation.
-2. API checks conservative IP rate limiter (`FR-AUTH-004`).
-3. PostgreSQL acquires `pg_advisory_xact_lock`, counts `users WHERE deleted_at IS NULL`:
-   - If `< 5`: creates user + password identity, issues JWT + refresh token.
-   - If `>= 5`: rejects with `403 REGISTRATION_CLOSED`; UI displays clear closed notice while keeping Login active.
-4. If one of the 5 active users deletes their account, the slot becomes available for a new signup.
+2. API checks conservative IP rate limiter (`FR-AUTH-004`) to throttle malicious bursts without blocking legitimate shared-IP or multi-account testing.
+3. PostgreSQL creates user + password identity (`user_identities`) with strict account isolation and issues JWT + refresh token (no account cap).
 
 ### Journey 2 — Consent, Self-Portrait Upload & Reusable Representation
 1. User clicks **Add Personal Profile**, enters profile name & framing (`upper_body` or `full_body`), and reviews standalone itemized consent notice (purpose, India S3 storage, Singapore Vertex AI ephemeral inference, zero-training guarantee, 18+ self-portrait confirmation; notice wording pending legal review `LQ-002`).
