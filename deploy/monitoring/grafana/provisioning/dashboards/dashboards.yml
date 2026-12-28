@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: FitMirror Dashboards
+    orgId: 1
+    folder: FitMirror
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards

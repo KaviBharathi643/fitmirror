@@ -1,0 +1,88 @@
+groups:
+  - name: fitmirror_operations
+    rules:
+      - alert: FitMirrorHighApi5xxErrorRate
+        expr: |
+          (
+            sum(rate(fitmirror_http_requests_total{status_class="5xx"}[5m]))
+            /
+            clamp_min(sum(rate(fitmirror_http_requests_total[5m])), 0.001)
+          ) > 0.01
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "FitMirror API 5xx error rate exceeded 1%"
+          description: "Control-plane HTTP 5xx ratio exceeded 1% over 5 minutes (target 99.0% testing / 99.5% commercial)."
+
+      - alert: FitMirrorHighApiLatencyP95
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum(rate(fitmirror_http_request_duration_seconds_bucket[5m])) by (le)
+          ) > 1.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "FitMirror API P95 latency exceeded 1.5s"
+
+      - alert: FitMirrorProviderFailuresHigh
+        expr: sum(increase(fitmirror_tryon_provider_failures_total[15m])) > 5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "AI try-on provider failures detected"
+          description: "Check Vertex AI / provider health and error_code labels. Monitoring alert only."
+
+      - alert: FitMirrorQueueBacklogHigh
+        expr: sum(fitmirror_queue_depth) > 100
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Taskiq queue backlog exceeds 100 tasks"
+
+      - alert: FitMirrorDlqNotEmpty
+        expr: sum(fitmirror_dlq_jobs) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Dead-letter queue contains failed background jobs"
+
+      - alert: FitMirrorStuckJobsDetected
+        expr: sum(fitmirror_stuck_jobs) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Stuck async validation/extraction/try-on jobs detected"
+
+      - alert: FitMirrorDeletionSlaApproaching
+        expr: fitmirror_deletion_sla_approaching > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Pending 72h deletion requests approaching SLA deadline"
+
+      - alert: FitMirrorDeletionSlaBreached
+        expr: fitmirror_deletion_sla_breached > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "72-hour deletion SLA breached"
+          description: "Operator intervention required for pending S3/PostgreSQL purge."
+
+      - alert: FitMirrorInformationalCostSpike
+        expr: sum(increase(fitmirror_estimated_ai_cost_usd_total[24h])) > 25
+        for: 15m
+        labels:
+          severity: info
+          action: monitoring_only
+        annotations:
+          summary: "Informational daily AI estimated spend alert (ADR-013)"
+          description: "MONITORING ONLY: Do NOT auto-shutdown or restrict user generations."

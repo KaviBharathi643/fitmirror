@@ -85,7 +85,7 @@ class AccessTokenClaims:
 class SecurityManager:
     """Coordinates Argon2id threadpool work, Ed25519 JWT lifecycle, and hashing."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, *, require_jwt_keys: bool = True) -> None:
         self._settings = settings
         self._hasher = PasswordHasher(
             time_cost=settings.argon2_time_cost,
@@ -101,20 +101,27 @@ class SecurityManager:
         )
         # Constant-time fallback hash with identical Argon2id work factor
         self._dummy_hash = self._hasher.hash("fitmirror-dummy-timing-calibration-secret")
-        self._private_key, self._public_key = self._load_or_generate_ed25519_keys(settings)
+        self._private_key, self._public_key = self._load_or_generate_ed25519_keys(
+            settings,
+            require_jwt_keys=require_jwt_keys,
+        )
 
     @staticmethod
     def _load_or_generate_ed25519_keys(
         settings: Settings,
+        *,
+        require_jwt_keys: bool = True,
     ) -> tuple[Ed25519PrivateKey, Ed25519PublicKey]:
         if settings.jwt_private_key_pem and settings.jwt_public_key_pem:
-            priv = load_pem_private_key(settings.jwt_private_key_pem.encode("utf-8"), password=None)
-            pub = load_pem_public_key(settings.jwt_public_key_pem.encode("utf-8"))
+            priv_pem = settings.jwt_private_key_pem.replace("\\n", "\n").encode("utf-8")
+            pub_pem = settings.jwt_public_key_pem.replace("\\n", "\n").encode("utf-8")
+            priv = load_pem_private_key(priv_pem, password=None)
+            pub = load_pem_public_key(pub_pem)
             if not isinstance(priv, Ed25519PrivateKey) or not isinstance(pub, Ed25519PublicKey):
                 raise ValueError("Configured JWT keys must be Ed25519 keys.")
             return priv, pub
 
-        if settings.app_env == "production":
+        if require_jwt_keys and settings.app_env == "production":
             raise ValueError(
                 "jwt_private_key_pem and jwt_public_key_pem must be configured in production."
             )

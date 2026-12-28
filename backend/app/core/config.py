@@ -1,8 +1,26 @@
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import BeforeValidator, Field
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+
+def _parse_cors_origins(value: Any) -> list[str]:
+    """Accept JSON arrays, comma-separated origin lists, or single URLs cleanly."""
+    if isinstance(value, list):
+        return [str(v).strip() for v in value if str(v).strip()]
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return []
+        if raw.startswith("["):
+            import json
+
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                return [str(v).strip() for v in parsed if str(v).strip()]
+        return [part.strip().strip('"').strip("'") for part in raw.split(",") if part.strip()]
+    return ["http://localhost:5173", "http://127.0.0.1:5173"]
 
 
 class Settings(BaseSettings):
@@ -35,9 +53,16 @@ class Settings(BaseSettings):
     s3_access_key_id: str | None = "test"
     s3_secret_access_key: str | None = "test"
     s3_use_path_style: bool = True
+    s3_sse_mode: Literal["none", "AES256", "aws:kms"] = "none"
+    s3_kms_key_id: str | None = None
     s3_presign_put_ttl_seconds: int = 300
     s3_presign_portrait_get_ttl_seconds: int = 300
     s3_presign_preview_get_ttl_seconds: int = 900
+
+    # Observability & informational cost telemetry (monitoring-only, never auto-restricts users)
+    metrics_enabled: bool = True
+    stuck_job_threshold_seconds: int = 300
+    estimated_tryon_cost_usd: float = 0.04
 
     # Taskiq async worker & privacy/deletion lifecycle configuration
     taskiq_redis_url: str | None = None
@@ -85,7 +110,7 @@ class Settings(BaseSettings):
     tryon_c2pa_cert_path: str | None = None
     tryon_c2pa_key_path: str | None = None
 
-    cors_origins: list[str] = Field(
+    cors_origins: Annotated[list[str], NoDecode, BeforeValidator(_parse_cors_origins)] = Field(
         default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"]
     )
 

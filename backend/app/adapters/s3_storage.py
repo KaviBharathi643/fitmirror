@@ -78,6 +78,17 @@ class S3StorageAdapter:
     def _client_error_code(exc: ClientError) -> str:
         return str(exc.response.get("Error", {}).get("Code", "Unknown"))
 
+    def _encryption_kwargs(self) -> dict[str, Any]:
+        """Build optional S3 SSE/KMS parameters from environment configuration."""
+        if self._settings.s3_sse_mode == "AES256":
+            return {"ServerSideEncryption": "AES256"}
+        if self._settings.s3_sse_mode == "aws:kms":
+            kwargs: dict[str, Any] = {"ServerSideEncryption": "aws:kms"}
+            if self._settings.s3_kms_key_id:
+                kwargs["SSEKMSKeyId"] = self._settings.s3_kms_key_id
+            return kwargs
+        return {}
+
     async def ensure_bucket_exists(self) -> None:
         """Verify/create private bucket with public-access block and lifecycle rules."""
         try:
@@ -133,6 +144,12 @@ class S3StorageAdapter:
                                         "Days": self._settings.unsaved_preview_ttl_days
                                     },
                                 },
+                                {
+                                    "ID": "noncurrent-versions-24h-expiry",
+                                    "Filter": {"Prefix": ""},
+                                    "Status": "Enabled",
+                                    "NoncurrentVersionExpiration": {"NoncurrentDays": 1},
+                                },
                             ]
                         },
                     )
@@ -141,6 +158,28 @@ class S3StorageAdapter:
                         "s3_lifecycle_rule_skipped",
                         error_code=self._client_error_code(exc),
                     )
+
+                if self._settings.s3_sse_mode in ("AES256", "aws:kms"):
+                    sse_rule: dict[str, Any] = {
+                        "ApplyServerSideEncryptionByDefault": {
+                            "SSEAlgorithm": self._settings.s3_sse_mode,
+                        },
+                        "BucketKeyEnabled": self._settings.s3_sse_mode == "aws:kms",
+                    }
+                    if self._settings.s3_sse_mode == "aws:kms" and self._settings.s3_kms_key_id:
+                        sse_rule["ApplyServerSideEncryptionByDefault"][
+                            "KMSMasterKeyID"
+                        ] = self._settings.s3_kms_key_id
+                    try:
+                        await client.put_bucket_encryption(
+                            Bucket=self._bucket,
+                            ServerSideEncryptionConfiguration={"Rules": [sse_rule]},
+                        )
+                    except ClientError as exc:
+                        logger.warning(
+                            "s3_bucket_encryption_skipped",
+                            error_code=self._client_error_code(exc),
+                        )
 
                 try:
                     cors_origins = list(dict.fromkeys(self._settings.cors_origins)) or [
@@ -199,11 +238,18 @@ class S3StorageAdapter:
             "Key": object_key,
             "ContentType": content_type,
             "ContentLength": content_length,
+            **self._encryption_kwargs(),
         }
         required_headers: dict[str, str] = {
             "Content-Type": content_type,
             "Content-Length": str(content_length),
         }
+        if self._settings.s3_sse_mode != "none":
+            required_headers["x-amz-server-side-encryption"] = self._settings.s3_sse_mode
+            if self._settings.s3_sse_mode == "aws:kms" and self._settings.s3_kms_key_id:
+                required_headers["x-amz-server-side-encryption-aws-kms-key-id"] = (
+                    self._settings.s3_kms_key_id
+                )
         if sha256_base64:
             params["ChecksumSHA256"] = sha256_base64
             required_headers["x-amz-checksum-sha256"] = sha256_base64
@@ -341,6 +387,7 @@ class S3StorageAdapter:
                     Key=destination_key,
                     CopySource={"Bucket": self._bucket, "Key": source_key},
                     MetadataDirective="COPY",
+                    **self._encryption_kwargs(),
                 )
         except ClientError as exc:
             if self._client_error_code(exc) in ("404", "NoSuchKey", "NoSuchBucket"):
@@ -386,6 +433,7 @@ class S3StorageAdapter:
                     Body=data,
                     ContentType=content_type,
                     CacheControl="private, no-store, max-age=0",
+                    **self._encryption_kwargs(),
                 )
         except (ClientError, BotoCoreError, OSError) as exc:
             logger.error("s3_put_object_failed", error_type=type(exc).__name__)

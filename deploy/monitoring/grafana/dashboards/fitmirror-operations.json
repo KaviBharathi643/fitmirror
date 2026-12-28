@@ -1,0 +1,148 @@
+{
+  "title": "FitMirror Operations & SLO Telemetry",
+  "uid": "fitmirror-ops",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "timezone": "browser",
+  "tags": ["fitmirror", "v1", "slo"],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "API Control-Plane Availability (%)",
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "fitmirror-prometheus" },
+      "targets": [
+        {
+          "expr": "100 * (1 - (sum(rate(fitmirror_http_requests_total{status_class=\"5xx\"}[15m])) / clamp_min(sum(rate(fitmirror_http_requests_total[15m])), 0.001)))",
+          "legendFormat": "Availability %"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 } }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Successful Try-On Generation Rate (%)",
+      "gridPos": { "h": 5, "w": 6, "x": 6, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "fitmirror-prometheus" },
+      "targets": [
+        {
+          "expr": "100 * fitmirror_tryon_successful_generation_ratio",
+          "legendFormat": "Success Rate %"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 } }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "72h Deletion SLA Breached / Approaching",
+      "gridPos": { "h": 5, "w": 6, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "fitmirror-prometheus" },
+      "targets": [
+        { "expr": "fitmirror_deletion_sla_breached", "legendFormat": "Breached" },
+        { "expr": "fitmirror_deletion_sla_approaching", "legendFormat": "Approaching" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Estimated AI Spend (Monitoring Only, USD)",
+      "gridPos": { "h": 5, "w": 6, "x": 18, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "fitmirror-prometheus" },
+      "targets": [
+        {
+          "expr": "sum(fitmirror_estimated_ai_cost_usd_total)",
+          "legendFormat": "Cumulative Est. USD"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "currencyUSD" } }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "API Request Rate by Status Class",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "fitmirror-prometheus" },
+      "targets": [
+        {
+          "expr": "sum(rate(fitmirror_http_requests_total[5m])) by (status_class)",
+          "legendFormat": "{{status_class}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "API Request Latency P50 / P95 (s)",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "fitmirror-prometheus" },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(fitmirror_http_request_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "API P50"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(fitmirror_http_request_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "API P95"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "AI Provider Latency P50 / P95 (s)",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "fitmirror-prometheus" },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(fitmirror_tryon_provider_duration_seconds_bucket) by (le, provider))",
+          "legendFormat": "{{provider}} P50"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(fitmirror_tryon_provider_duration_seconds_bucket) by (le, provider))",
+          "legendFormat": "{{provider}} P95"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "AI Provider Failures by Code",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "fitmirror-prometheus" },
+      "targets": [
+        {
+          "expr": "fitmirror_tryon_provider_failures_total",
+          "legendFormat": "{{provider}} / {{error_code}}"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Taskiq Queue Depth & Dead-Letter Jobs",
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 19 },
+      "datasource": { "type": "prometheus", "uid": "fitmirror-prometheus" },
+      "targets": [
+        { "expr": "fitmirror_queue_depth", "legendFormat": "queue:{{queue}}" },
+        { "expr": "fitmirror_dlq_jobs", "legendFormat": "dlq:{{queue}}" }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Stuck Async Jobs & Pending Deletions",
+      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 19 },
+      "datasource": { "type": "prometheus", "uid": "fitmirror-prometheus" },
+      "targets": [
+        { "expr": "fitmirror_stuck_jobs", "legendFormat": "stuck:{{kind}}" },
+        { "expr": "fitmirror_deletion_requests", "legendFormat": "deletion:{{status}}" }
+      ]
+    }
+  ]
+}

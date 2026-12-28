@@ -12,6 +12,12 @@ from app.core.config import Settings, get_settings
 from app.core.database import build_async_engine, build_session_factory
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
+from app.core.metrics import (
+    HttpRequestTimer,
+    normalize_route_label,
+    record_http_request,
+    render_prometheus_metrics,
+)
 from app.core.redis import build_redis_client
 from app.core.security import SecurityManager
 from app.modules.auth.router import router as auth_router
@@ -31,7 +37,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     db_engine = build_async_engine(settings)
     redis_client = build_redis_client(settings)
     storage = S3StorageAdapter(settings)
-    if settings.app_env == "development":
+    if settings.app_env != "testing":
         try:
             await storage.ensure_bucket_exists()
         except Exception as exc:
@@ -86,12 +92,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         structlog.contextvars.clear_contextvars()
         structlog.contextvars.bind_contextvars(request_id=request_id)
 
-        response: Response = await call_next(request)
+        timer = HttpRequestTimer()
+        try:
+            response: Response = await call_next(request)
+        except Exception:
+            if resolved_settings.metrics_enabled and request.url.path != "/metrics":
+                record_http_request(
+                    method=request.method,
+                    route=normalize_route_label(request),
+                    status_code=500,
+                    duration_sec=timer.elapsed_seconds(),
+                )
+            raise
+        if resolved_settings.metrics_enabled and request.url.path != "/metrics":
+            record_http_request(
+                method=request.method,
+                route=normalize_route_label(request),
+                status_code=response.status_code,
+                duration_sec=timer.elapsed_seconds(),
+            )
         response.headers["X-Request-ID"] = request_id
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         return response
+
+    if resolved_settings.metrics_enabled:
+        app.add_api_route(
+            "/metrics",
+            render_prometheus_metrics,
+            methods=["GET"],
+            include_in_schema=False,
+        )
 
     register_exception_handlers(app)
     app.include_router(health_router, prefix=resolved_settings.api_v1_prefix)
