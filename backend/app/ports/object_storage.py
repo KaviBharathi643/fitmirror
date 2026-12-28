@@ -182,6 +182,7 @@ class ObjectStoragePort(Protocol):
         owner_user_id: UUID,
         expires_seconds: int = 300,
         response_cache_control: str = "private, no-store, max-age=0",
+        response_content_disposition: str | None = None,
     ) -> PresignedUrlResult: ...
 
     async def head_object(

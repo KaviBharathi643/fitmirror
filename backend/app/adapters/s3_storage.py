@@ -214,6 +214,7 @@ class S3StorageAdapter:
         owner_user_id: UUID,
         expires_seconds: int = 300,
         response_cache_control: str = "private, no-store, max-age=0",
+        response_content_disposition: str | None = None,
     ) -> PresignedUrlResult:
         """Issue short-lived private pre-signed GET URL with private no-store cache headers."""
         assert_user_owns_key(object_key, owner_user_id)
@@ -223,6 +224,8 @@ class S3StorageAdapter:
             "Key": object_key,
             "ResponseCacheControl": response_cache_control,
         }
+        if response_content_disposition:
+            params["ResponseContentDisposition"] = response_content_disposition
         try:
             async with self._client() as client:
                 url = await client.generate_presigned_url(

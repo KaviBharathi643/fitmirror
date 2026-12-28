@@ -17,7 +17,9 @@ from app.core.security import SecurityManager
 from app.modules.auth.router import router as auth_router
 from app.modules.garments.router import router as garments_router
 from app.modules.health.router import router as health_router
+from app.modules.outfits.router import router as outfits_router
 from app.modules.profiles.router import router as profiles_router
+from app.modules.tryon.router import router as tryon_router
 from app.modules.users.router import router as users_router
 from app.modules.wardrobe.router import router as wardrobe_router
 
@@ -90,6 +92,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(profiles_router, prefix=resolved_settings.api_v1_prefix)
     app.include_router(garments_router, prefix=resolved_settings.api_v1_prefix)
     app.include_router(wardrobe_router, prefix=resolved_settings.api_v1_prefix)
+    app.include_router(tryon_router, prefix=resolved_settings.api_v1_prefix)
+    app.include_router(outfits_router, prefix=resolved_settings.api_v1_prefix)
     return app
 
 

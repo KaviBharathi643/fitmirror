@@ -15,6 +15,7 @@ from app.modules.privacy.deletion_service import (
     run_unsaved_preview_expiry_sweep,
 )
 from app.modules.profiles.representation_pipeline import recover_pending_profile_validations
+from app.modules.tryon.worker_pipeline import recover_stuck_queued_tryon_jobs
 from app.workers.broker import maintenance_broker
 
 
@@ -68,6 +69,12 @@ async def hourly_recovery_sweep_task(
             security=security,
             settings=settings,
         )
+        recovered_tryon_jobs = await recover_stuck_queued_tryon_jobs(
+            db=db,
+            storage=storage,
+            security=security,
+            settings=settings,
+        )
     return {
         "processed_count": summary.processed_count,
         "completed_count": summary.completed_count,
@@ -76,6 +83,7 @@ async def hourly_recovery_sweep_task(
         "approaching_count": len(summary.sla_alerts.approaching_ids),
         "recovered_profiles": recovered_profiles,
         "recovered_garments": recovered_garments,
+        "recovered_tryon_jobs": recovered_tryon_jobs,
     }
 
 

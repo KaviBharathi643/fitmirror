@@ -9,6 +9,7 @@ from taskiq import Context, TaskiqDepends
 
 from app.modules.garments.extraction_pipeline import process_confirmed_garment_upload
 from app.modules.profiles.representation_pipeline import process_confirmed_profile_upload
+from app.modules.tryon.worker_pipeline import execute_tryon_job
 from app.workers.broker import cpu_broker
 
 
@@ -78,8 +79,31 @@ async def extract_garment_task(
 
 
 @cpu_broker.task(task_name="cpu.run_tryon_job")
-async def run_tryon_job_task(job_id: str) -> None:
-    """Virtual try-on execution task placeholder (implemented in M1.5)."""
-    raise NotImplementedError(
-        f"Virtual try-on execution pipeline is scheduled for M1.5 (job_id={job_id})."
-    )
+async def run_tryon_job_task(
+    job_id: str,
+    context: Annotated[Context, TaskiqDepends()] = ...,  # type: ignore[assignment]
+) -> dict[str, object]:
+    """Execute async virtual try-on generation, moderation, provenance & caching."""
+    session_factory = context.state.session_factory
+    storage = context.state.storage
+    security = context.state.security_manager
+    settings = context.state.settings
+    provider = getattr(context.state, "tryon_provider", None)
+
+    async with session_factory() as db:
+        out = await execute_tryon_job(
+            job_id=UUID(job_id),
+            db=db,
+            storage=storage,
+            security=security,
+            settings=settings,
+            provider=provider,
+        )
+    return {
+        "job_id": str(out.job_id),
+        "status": out.status,
+        "attempt_count": out.attempt_count,
+        "result_id": str(out.result_id) if out.result_id else None,
+        "error_code": out.error_code,
+        "idempotent_skip": out.idempotent_skip,
+    }

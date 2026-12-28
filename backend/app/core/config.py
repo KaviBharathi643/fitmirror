@@ -72,6 +72,19 @@ class Settings(BaseSettings):
     url_import_rate_limit_requests: int = 30
     url_import_rate_limit_window_seconds: int = 900
 
+    # Virtual try-on engine, timeouts, retries & queue backpressure (M1.5)
+    tryon_provider: Literal["vertex_ai", "fashn_vton_1_5", "mock_disabled"] = "vertex_ai"
+    tryon_model_version: str = "virtual-try-on-001"
+    vertex_ai_project_id: str | None = None
+    vertex_ai_location: str = "asia-southeast1"
+    vertex_ai_access_token: str | None = None
+    tryon_job_timeout_seconds: float = 90.0
+    tryon_transient_max_retries: int = 1
+    tryon_queue_backpressure_threshold: int = 200
+    tryon_default_resolution: str = "768x1024"
+    tryon_c2pa_cert_path: str | None = None
+    tryon_c2pa_key_path: str | None = None
+
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"]
     )
