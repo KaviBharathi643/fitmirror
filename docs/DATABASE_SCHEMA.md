@@ -12,8 +12,9 @@
 
 1. **Zero Raw Media in PostgreSQL (`ADR-014`):** PostgreSQL stores metadata, validation flags, S3 object keys, deterministic cache hashes, and consent/deletion states—**never** raw portrait images, masks, or large tensors. Keeping binaries strictly in S3 `ap-south-1` ensures 72-hour S3 byte deletion is deterministic without bloating WAL/PITR snapshots.
 2. **Unified Sample + User-Owned Catalog & Models (`FR-PROF-005`, `FR-WARD-001`):** Phase 1 includes 4 built-in studio models (`SAMPLE_PEOPLE`) and 31 built-in garments (`SAMPLE_GARMENTS`). Using nullable `user_id` with `is_system_catalog = true` / `is_sample_model = true` allows foreign keys on `wardrobe_items`, `tryon_jobs`, and `outfit_items` to reference both built-in starter assets and user-uploaded items seamlessly without duplicating tables.
-3. **Two-Phase Deletion (`ADR-014`):** Deletion sets `deleted_at = NOW()` synchronously at `T = 0` (immediately blocking API visibility and signed-URL issuance), followed by async S3 erasure + PostgreSQL hard `DELETE` within 72 hours.
-4. **Forward-Compatible Multi-Slot Outfits (`ADR-009`, `ADR-017`):** V1 enforces single upper-body try-on (`slot = 'upper_body'`), while `outfit_items` models `(outfit_id, slot)` relationally so lower-body and outerwear layering plug in post-V1 without breaking V1 tables.
+3. **Two-Phase Deletion (`ADR-014`):** Deletion sets `deleted_at = NOW()` synchronously at `T = 0` (immediately blocking API visibility and stopping **new** signed-URL issuance; previously issued URLs remain bounded by their short `5–15 min` TTL or earlier async S3 purge), followed by async S3 erasure + PostgreSQL hard `DELETE` within 72 hours.
+4. **Tenant Isolation at Query & Constraint Layers (`FR-AUTH-006`):** Every repository query scopes by `user_id = :current_user_id AND deleted_at IS NULL`. Purely user-owned tables enforce composite `(id, user_id)` foreign keys, while nullable-owner references to shared sample models/catalog items (`person_profiles`, `garments`) enforce single-tenant or system-shared invariants cleanly via lightweight DB triggers alongside service checks.
+5. **Forward-Compatible Multi-Slot Outfits (`ADR-009`, `ADR-017`):** V1 enforces single upper-body try-on (`slot = 'upper_body'`), while `outfit_items` models `(outfit_id, slot)` relationally so lower-body and outerwear layering plug in post-V1 without breaking V1 tables.
 
 ---
 
@@ -52,20 +53,20 @@ erDiagram
 
 | Table | Purpose & Justification | Ownership / Isolation |
 | :--- | :--- | :--- |
-| **`users`** | Canonical user account entity (`id`, `display_name`, `role`, `is_adult_confirmed`, `account_status`, `deleted_at`). No account-cap or quota columns. | Root tenant (`id = user_id`) |
+| **`users`** | Canonical user account entity (`id`, `display_name`, `role`, `is_adult_confirmed`, `account_status`, `tokens_valid_after`, `deleted_at`). No account-cap or quota columns. | Root tenant (`id = user_id`) |
 | **`user_identities`** | Decouples auth credentials (`provider = 'password'`, normalized `email`, `password_hash`) from `users` so future post-testing OAuth/OTP (`ADR-003`, `ADR-017`) adds rows without schema rewrites. | `user_id` FK |
-| **`refresh_tokens`** | Tracks hashed opaque rotating refresh tokens (`token_hash`, `token_family_id`) for family revocation on token reuse and logout across web/mobile devices (`ADR-018`). | `user_id` FK |
+| **`refresh_tokens`** | Tracks hashed opaque rotating refresh tokens (`token_hash`, `token_family_id`, `used_at`, `revoked_at`) using Option B (no self-FK) for family revocation on replay and logout across web/mobile devices (`ADR-018`). | `user_id` FK |
 | **`user_preferences`** | Persists non-secret profile/app settings migrating Phase 1 LocalStorage (`location`, `preferred_categories`, `preferred_styles`, `theme`, `image_privacy_mode`, `show_ai_badges`). | `user_id` PK/FK |
-| **`person_profiles`** | Stores built-in sample models (`user_id IS NULL, is_sample_model = true`) and user-owned self-portrait profiles (`upper_body` or `full_body`), validation state, and optional KMS DEK reference (`TQ-013`). | `user_id` nullable (`NULL` = shared system sample) |
-| **`person_representations`** | Versioned reusable preprocessing outputs (`canonical_s3_key`, `pose_keypoints_s3_key`, `silhouette_mask_s3_key`, `face_mask_s3_key`, `repr_version`) preventing drift and redundant GPU preprocessing (`ADR-004`). | Inherited via `profile_id` |
-| **`garments`** | Stores system catalog items (`owner_user_id IS NULL`) and user-uploaded/URL-imported garments with category, confirmed attributes, `is_tryon_supported` flag (`ADR-008`), and confirmation state. | `owner_user_id` nullable (`NULL` = shared system catalog) |
-| **`garment_assets`** | Stores processed garment artifacts (`raw_sanitized`, `isolated_transparent`, `segmentation_mask`, `preview_crop`) separating user upload cleanup from extracted AI input. | Inherited via `garment_id` |
+| **`person_profiles`** | Stores built-in sample models (`user_id IS NULL, is_sample_model = true`) and user-owned self-portrait profiles (`upper_body` or `full_body`), validation state, `pending_upload_id` ticket binding, and optional KMS DEK reference (`TQ-013`). | `user_id` nullable (`NULL` = shared system sample) |
+| **`person_representations`** | Versioned reusable preprocessing outputs (`canonical_s3_key`, `pose_keypoints_s3_key`, `silhouette_mask_s3_key`, `face_mask_s3_key`, `repr_version`)—pre-seeded for sample models—preventing drift and redundant GPU preprocessing (`ADR-004`). | Inherited via `profile_id` |
+| **`garments`** | Stores system catalog items (`owner_user_id IS NULL`) and user-uploaded/URL-imported garments with category, confirmed attributes, `pending_upload_id` ticket binding, `is_tryon_supported` flag (`ADR-008`), and confirmation state. | `owner_user_id` nullable (`NULL` = shared system catalog) |
+| **`garment_assets`** | Stores processed garment artifacts (`sanitized_original`, `isolated_clean`, `segmentation_mask`, `thumbnail`) separating raw upload cleanup from extracted AI input. | Inherited via `garment_id` |
 | **`wardrobe_items`** | Many-to-many join between `users` and `garments` replacing Phase 1's `fitmirror_wardrobe_ids_v1` LocalStorage array so users pin/unpin both catalog and custom garments. | Composite PK `(user_id, garment_id)` |
-| **`outfits`** | Saved user outfit combinations (`name`, `person_profile_id`, `saved_image_s3_key` in `saved/`, `customization_json`, `notes`) aligned with Phase 1 `SavedOutfit`. | `user_id` FK |
+| **`outfits`** | Saved user outfit combinations (`name`, `person_profile_id`, `saved_image_s3_key` in `saved/`, `customization_json`, `notes`) aligned with Phase 1 `SavedOutfit`. | `user_id` FK (`(id, user_id)` composite UQ) |
 | **`outfit_items`** | Normalized garment slot mapping (`slot = 'upper_body' | 'lower_body' | 'outerwear'`) for each saved outfit, supporting side-by-side Compare Outfits (`FR-OUTFIT-001`) and future multi-layer outfits (`ADR-009`). | Inherited via `outfit_id` |
-| **`tryon_jobs`** | Full lifecycle persistence of every async generation request (`queued`, `processing`, `moderating`, `retrying`, `succeeded`, `failed`, `timed_out`), idempotency key, provider telemetry, attempt count, and latency metrics. | `user_id` FK |
-| **`tryon_results`** | Output preview records stored in S3 `previews/unsaved/` with `expires_at` (`NOW() + 7 days`), `provenance_status`, and `promoted_to_saved` tracking (`ADR-014`, `ADR-021`). | `user_id` FK |
-| **`generation_cache`** | Deterministic cache index keyed by SHA-256 `(person_repr_id, repr_version, garment_id, garment_version, customization_hash, provider, model_version, settings_json)` enabling `<1s` cache hits (`ADR-011`). | `user_id` scoped (no cross-user cache sharing of private outputs) |
+| **`tryon_jobs`** | Full lifecycle persistence of **every** accepted generation request—both cache misses (`queued` → `processing` → ...) and cache hits (`status = 'succeeded'`, `cache_hit = TRUE`, `cached_result_id`)—with idempotency key, provider telemetry, and attempt count. | `user_id` FK (`(id, user_id)` composite UQ) |
+| **`tryon_results`** | Output preview records stored in S3 `previews/unsaved/` with `expires_at` (`NOW() + 7 days`), `provenance_status`, and `moderation_status` (`ADR-014`, `ADR-021`). | `(job_id, user_id)` composite FK |
+| **`generation_cache`** | Deterministic cache index keyed by SHA-256 `(user_id, person_repr_id, repr_version, garment_id, garment_version, customization_hash, provider, model_version, settings_json)` enabling `<1s` cache hits (`ADR-011`). | `(result_id, user_id)` composite FK |
 | **`consent_records`** | Immutable audit trail capturing explicit 18+ declaration and itemized DPDP storage/cross-border notices granted before uploading personal photos (`ADR-004`, `ADR-020`, `LQ-002`). | `user_id` FK |
 | **`deletion_requests`** | Tracks user-initiated profile, outfit, garment, or full-account deletions with `sla_deadline_at = NOW() + 72h`, layer checkpoints (`s3_purged_at`, `db_purged_at`, `kms_shredded_at`), and failure retries (`ADR-014`). | `user_id` nullable after hard delete (`user_hash` preserved) |
 | **`audit_logs`** | Security, moderation, and deletion verification events stored with `actor_user_hash` rather than raw PII so deletion tombstones survive account purge (`LQ-002`). | Non-PII operational table |
@@ -85,6 +86,7 @@ erDiagram
 | `is_adult_confirmed` | `BOOLEAN` | `NOT NULL, CHECK (is_adult_confirmed = TRUE)` | 18+ gate (`ADR-007`). |
 | `adult_confirmed_at` | `TIMESTAMPTZ` | `NOT NULL` | Timestamp of attestation. |
 | `account_status` | `VARCHAR(24)` | `NOT NULL, DEFAULT 'active', CHECK (account_status IN ('active', 'suspended', 'pending_deletion'))` | Suspended only for policy/NSFW abuse (`ADR-016`). |
+| `tokens_valid_after` | `TIMESTAMPTZ` | `NOT NULL, DEFAULT NOW()` | Bumped on `logout all`, refresh replay, suspension, or account deletion so existing JWTs (`iat < tokens_valid_after`) fail immediately across Redis & DB fallback. |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL, DEFAULT NOW()` | |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL, DEFAULT NOW()` | |
 | `deleted_at` | `TIMESTAMPTZ` | `NULL` | Non-null blocks all API/signed URL access (`T=0`). |
@@ -101,17 +103,17 @@ erDiagram
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL, DEFAULT NOW()` | |
 | **Unique Constraint** | `(provider, identifier)` | Unique index | Allows immediate email reuse if account is hard-deleted post-72h (or prevents signup while `pending_deletion`). |
 
-#### `refresh_tokens`
+#### `refresh_tokens` *(Option B: Family-Based Rotation Without Self-Referencing FK)*
 | Column | PostgreSQL Type | Constraints / Default | Notes |
 | :--- | :--- | :--- | :--- |
 | `id` | `UUID` | `PK, DEFAULT gen_random_uuid()` | |
 | `user_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | |
-| `token_family_id` | `UUID` | `NOT NULL` | Shared across rotations of one login session. |
-| `token_hash` | `CHAR(64)` | `NOT NULL, UNIQUE` | SHA-256 hex digest of opaque token. |
+| `token_family_id` | `UUID` | `NOT NULL` | Shared across all rotated descendants of one login session. |
+| `token_hash` | `CHAR(64)` | `NOT NULL, UNIQUE` | SHA-256 hex digest of opaque 256-bit secret. |
 | `user_agent` | `VARCHAR(255)` | `NULL` | Device context for session management. |
 | `expires_at` | `TIMESTAMPTZ` | `NOT NULL` | Recommended 30d. |
-| `used_at` | `TIMESTAMPTZ` | `NULL` | Set atomically when rotated. |
-| `revoked_at` | `TIMESTAMPTZ` | `NULL` | Revokes token or entire family on reuse detection. |
+| `used_at` | `TIMESTAMPTZ` | `NULL` | Set atomically under `FOR UPDATE` on rotation (`replaced_by_token_id` intentionally omitted). |
+| `revoked_at` | `TIMESTAMPTZ` | `NULL` | Set on single-session logout or across entire `token_family_id` on reuse detection / user logout-all. |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL, DEFAULT NOW()` | |
 
 #### `user_preferences`
@@ -144,6 +146,8 @@ erDiagram
 | `width_px` | `INTEGER` | `NULL` | |
 | `height_px` | `INTEGER` | `NULL` | |
 | `validation_status` | `VARCHAR(24)` | `NOT NULL, DEFAULT 'pending_upload', CHECK (validation_status IN ('pending_upload', 'validating', 'ready', 'rejected', 'failed'))` | Tracks async upload validation gate. |
+| `pending_upload_id` | `UUID` | `NULL` | Binds S3 `staging/{user_id}/{upload_id}` ticket to this profile until `/confirm` verifies `HeadObject`. |
+| `pending_upload_expires_at` | `TIMESTAMPTZ` | `NULL` | 5-min upload window; cleared after `/confirm`. |
 | `rejection_code` | `VARCHAR(64)` | `NULL` | Actionable code (e.g., `POSE_ARMS_CROSSED`, `MIRROR_PHONE_OCCLUSION`). |
 | `rejection_message` | `TEXT` | `NULL` | User-friendly guidance. |
 | `kms_key_context_id` | `VARCHAR(128)` | `NULL` | Optional envelope DEK identifier (`TQ-013`). |
@@ -178,12 +182,14 @@ erDiagram
 | :--- | :--- | :--- | :--- |
 | `id` | `UUID` | `PK, DEFAULT gen_random_uuid()` | |
 | `owner_user_id` | `UUID` | `NULL, FK -> users(id) ON DELETE CASCADE` | `NULL` only for built-in system catalog (`is_system_catalog = TRUE`). |
-| `is_system_catalog` | `BOOLEAN` | `NOT NULL, DEFAULT FALSE` | Enforced via `CHECK`. |
+| `is_system_catalog` | `BOOLEAN` | `NOT NULL, DEFAULT FALSE` | Enforced via `CHECK ((is_system_catalog = TRUE AND owner_user_id IS NULL) OR (is_system_catalog = FALSE AND owner_user_id IS NOT NULL))`. |
 | `name` | `VARCHAR(160)` | `NOT NULL` | |
 | `category` | `VARCHAR(24)` | `NOT NULL, CHECK (category IN ('upper_body', 'lower_body', 'outerwear', 'other'))` | Matches Phase 1 `GarmentCategory`. |
 | `subcategory` | `VARCHAR(48)` | `NOT NULL` | e.g., `'T-Shirts'`, `'Formal Shirts'`, `'Casual Shirts'`, `'Polo Shirts'`, `'Sweatshirts'`, `'Blazers'`, `'Jeans'`. |
 | `is_tryon_supported` | `BOOLEAN` | `NOT NULL, DEFAULT FALSE` | `TRUE` **only** when `subcategory IN ('Formal Shirts', 'Casual Shirts', 'T-Shirts', 'Polo Shirts', 'Sweatshirts')` (`ADR-008`). |
-| `extraction_status` | `VARCHAR(28)` | `NOT NULL, DEFAULT 'pending_upload'` | `pending_upload`, `processing`, `needs_confirmation`, `ready`, `rejected`. |
+| `extraction_status` | `VARCHAR(28)` | `NOT NULL, DEFAULT 'pending_upload', CHECK (extraction_status IN ('pending_upload', 'processing', 'needs_confirmation', 'ready', 'rejected'))` | Lifecycle state. |
+| `pending_upload_id` | `UUID` | `NULL` | Server-bound upload ticket validated by `S3 HeadObject` on `/confirm-upload`. |
+| `pending_upload_expires_at` | `TIMESTAMPTZ` | `NULL` | 5-min upload window; cleared after `/confirm-upload`. |
 | `user_confirmed_at` | `TIMESTAMPTZ` | `NULL` | User confirmed predicted attributes & crop (`ADR-008`). |
 | `color` | `VARCHAR(64)` | `NULL` | |
 | `color_hex` | `CHAR(7)` | `NULL` | e.g., `#FFFFFF`. |
@@ -237,7 +243,8 @@ erDiagram
 | `idempotency_key` | `VARCHAR(128)` | `NULL` | Client `Idempotency-Key` header (`ADR-018`). |
 | `force_regenerate` | `BOOLEAN` | `NOT NULL, DEFAULT FALSE` | Cache-bypass flag for manual **Regenerate** (`ADR-011`). |
 | `status` | `VARCHAR(20)` | `NOT NULL, DEFAULT 'queued'` | `queued`, `processing`, `moderating`, `retrying`, `succeeded`, `failed`, `timed_out`, `cancelled`. |
-| `cache_hit` | `BOOLEAN` | `NOT NULL, DEFAULT FALSE` | `TRUE` when fulfilled via `generation_cache`. |
+| `cache_hit` | `BOOLEAN` | `NOT NULL, DEFAULT FALSE` | `TRUE` when fulfilled immediately from `generation_cache`. |
+| `cached_result_id` | `UUID` | `NULL, FK -> tryon_results(id) ON DELETE SET NULL` | Links cache-hit job records directly to the served `tryon_results` row so `GET /tryon/jobs/{job_id}` remains consistent. |
 | `cache_key` | `CHAR(64)` | `NOT NULL` | Deterministic SHA-256 key (`AI_ENGINE_SPEC.md §6.2`). |
 | `provider` | `VARCHAR(32)` | `NOT NULL` | `'vertex_ai'` or `'fashn_vton_1_5'`. |
 | `model_version` | `VARCHAR(64)` | `NOT NULL` | e.g., `'virtual-try-on-001'`. |
@@ -255,16 +262,16 @@ erDiagram
 #### `tryon_results`
 | Column | PostgreSQL Type | Constraints / Default | Notes |
 | :--- | :--- | :--- | :--- |
-| `id` | `UUID` | `PK, DEFAULT gen_random_uuid()` | |
-| `job_id` | `UUID` | `NOT NULL, UNIQUE, FK -> tryon_jobs(id) ON DELETE CASCADE` | |
+| `id` | `UUID` | `PK, DEFAULT gen_random_uuid()` | Combined with `user_id` as `UNIQUE (id, user_id)` for composite tenant FKs. |
+| `job_id` | `UUID` | `NOT NULL, UNIQUE` | Origin generating job; constrained via `FK (job_id, user_id) -> tryon_jobs(id, user_id) ON DELETE CASCADE`. |
 | `user_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | |
 | `person_profile_id` | `UUID` | `NOT NULL, FK -> person_profiles(id) ON DELETE CASCADE` | |
 | `garment_id` | `UUID` | `NOT NULL, FK -> garments(id) ON DELETE CASCADE` | |
 | `preview_s3_key` | `TEXT` | `NOT NULL` | Located in `previews/unsaved/{user_id}/{job_id}.webp`. |
 | `width_px` | `INTEGER` | `NOT NULL` | Expected `768` (`NFR-QUAL-001` pending benchmark). |
 | `height_px` | `INTEGER` | `NOT NULL` | Expected `1024`. |
-| `provenance_status` | `VARCHAR(32)` | `NOT NULL, DEFAULT 'pending'` | `'c2pa_signed'`, `'iptc_only'`, `'unsigned'` (`TQ-015`). |
-| `moderation_status` | `VARCHAR(24)` | `NOT NULL, DEFAULT 'passed'` | Pre-publish safety check result. |
+| `provenance_status` | `VARCHAR(32)` | `NOT NULL, DEFAULT 'pending', CHECK (provenance_status IN ('pending', 'c2pa_signed', 'iptc_only', 'unsigned'))` | `TQ-015` status. |
+| `moderation_status` | `VARCHAR(24)` | `NOT NULL, DEFAULT 'passed', CHECK (moderation_status IN ('passed', 'blocked'))` | Pre-publish safety check result. |
 | `expires_at` | `TIMESTAMPTZ` | `NOT NULL` | Set to `created_at + INTERVAL '7 days'` (`ADR-014`). |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL, DEFAULT NOW()` | |
 | `deleted_at` | `TIMESTAMPTZ` | `NULL` | |
@@ -274,14 +281,14 @@ erDiagram
 | :--- | :--- | :--- | :--- |
 | `cache_key` | `CHAR(64)` | `PK` | SHA-256 of `(user_id, person_repr_id, repr_version, garment_id, garment_version, customization_hash, provider, model_version, settings_json)`. Includes `user_id` so personal previews remain strictly single-tenant. |
 | `user_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | |
-| `result_id` | `UUID` | `NOT NULL, FK -> tryon_results(id) ON DELETE CASCADE` | Points to valid un-expired `TryOnResult`. |
+| `result_id` | `UUID` | `NOT NULL` | Constrained via `FK (result_id, user_id) -> tryon_results(id, user_id) ON DELETE CASCADE` to prevent cross-user cache pointers. |
 | `hit_count` | `INTEGER` | `NOT NULL, DEFAULT 0` | Telemetry for cache efficiency (`ADR-011`). |
-| `expires_at` | `TIMESTAMPTZ` | `NOT NULL` | Aligned with underlying result TTL (or cleared if result is deleted/saved). |
+| `expires_at` | `TIMESTAMPTZ` | `NOT NULL` | Aligned with underlying result TTL. |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL, DEFAULT NOW()` | |
 
 #### `outfits` & `outfit_items`
-- **`outfits`:** `id UUID PK`, `user_id UUID NOT NULL FK -> users(id) ON DELETE CASCADE`, `name VARCHAR(120) NOT NULL`, `person_profile_id UUID NOT NULL FK -> person_profiles(id) ON DELETE CASCADE`, `source_result_id UUID NULL FK -> tryon_results(id) ON DELETE SET NULL`, `saved_image_s3_key TEXT NOT NULL` (immutable copy under `saved/{user_id}/{outfit_id}/render.webp`), `customization_json JSONB NOT NULL DEFAULT '{}'`, `notes TEXT NULL`, `created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `deleted_at TIMESTAMPTZ NULL`.
-- **`outfit_items`:** `outfit_id UUID FK -> outfits(id) ON DELETE CASCADE`, `slot VARCHAR(20) CHECK (slot IN ('upper_body', 'lower_body', 'outerwear'))`, `garment_id UUID NOT NULL FK -> garments(id) ON DELETE RESTRICT` (or `CASCADE` after copying snapshot attributes to `item_snapshot_json JSONB` so deleting a custom garment cleanly handles saved outfits—recommended: store `garment_id UUID NULL FK ON DELETE SET NULL` + `item_snapshot_json JSONB NOT NULL` so Outfit Comparison still renders historical names/colors if a wardrobe entry is removed, or cascade when full profile/account deletes!). PK `(outfit_id, slot)`.
+- **`outfits`:** `id UUID PK`, `user_id UUID NOT NULL FK -> users(id) ON DELETE CASCADE`, `name VARCHAR(120) NOT NULL`, `person_profile_id UUID NOT NULL FK -> person_profiles(id) ON DELETE CASCADE`, `source_result_id UUID NULL FK -> tryon_results(id) ON DELETE SET NULL`, `saved_image_s3_key TEXT NOT NULL` (immutable copy under `saved/{user_id}/{outfit_id}/render.webp`), `customization_json JSONB NOT NULL DEFAULT '{}'`, `notes TEXT NULL`, `created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `deleted_at TIMESTAMPTZ NULL`. Unique `(id, user_id)` supports composite FKs.
+- **`outfit_items`:** `outfit_id UUID FK -> outfits(id) ON DELETE CASCADE`, `slot VARCHAR(20) CHECK (slot IN ('upper_body', 'lower_body', 'outerwear'))`, `garment_id UUID NULL FK -> garments(id) ON DELETE SET NULL`, `item_snapshot_json JSONB NOT NULL DEFAULT '{}'` (preserves outfit comparison metadata cleanly even if a custom garment is deleted individually, while full profile/account deletes cascade `outfits`). PK `(outfit_id, slot)`.
 
 ---
 
@@ -332,10 +339,11 @@ erDiagram
 
 ### 5.1 Critical Indexes & Partial Constraints
 - `idx_users_active`: `CREATE INDEX idx_users_active ON users (id) WHERE deleted_at IS NULL;`
+- `idx_refresh_family`: `CREATE INDEX idx_refresh_family ON refresh_tokens (token_family_id, user_id);`
 - `uq_identities_provider_identifier`: `CREATE UNIQUE INDEX uq_identities_provider_identifier ON user_identities (provider, identifier);`
 - `idx_profiles_user_active`: `CREATE INDEX idx_profiles_user_active ON person_profiles (user_id, created_at DESC) WHERE deleted_at IS NULL;`
 - `uq_active_person_repr`: `CREATE UNIQUE INDEX uq_active_person_repr ON person_representations (person_profile_id) WHERE is_active = TRUE;`
-- `idx_garments_catalog_or_user`: `CREATE INDEX idx_garments_owner_active ON garments (owner_user_id, category, is_tryon_supported) WHERE deleted_at IS NULL;`
+- `idx_garments_owner_active`: `CREATE INDEX idx_garments_owner_active ON garments (owner_user_id, category, is_tryon_supported) WHERE deleted_at IS NULL;`
 - `idx_jobs_user_status`: `CREATE INDEX idx_jobs_user_status ON tryon_jobs (user_id, queued_at DESC) INCLUDE (status, garment_id);`
 - `uq_jobs_idempotency`: `CREATE UNIQUE INDEX uq_jobs_idempotency ON tryon_jobs (user_id, idempotency_key) WHERE idempotency_key IS NOT NULL;`
 - `idx_results_unsaved_expiry`: `CREATE INDEX idx_results_unsaved_expiry ON tryon_results (expires_at) WHERE deleted_at IS NULL;`
@@ -343,20 +351,25 @@ erDiagram
 
 ### 5.2 Concurrency & Transaction Boundaries
 - **Concurrent Signups (`ADR-003`):** Completely unblocked—no advisory lock or table lock on user count; unique constraint on `user_identities(provider, identifier)` handles identical-email races cleanly (`409 AUTH_EMAIL_ALREADY_EXISTS`).
-- **Refresh Token Rotation:** Executed inside `BEGIN; SELECT ... FROM refresh_tokens WHERE token_hash = :hash FOR UPDATE; ... COMMIT;` so concurrent tab refreshes cannot both mint children cleanly without reuse detection tripping appropriately (or short 5 s grace window only if mobile client concurrency requires evaluation).
-- **Concurrent Try-On Jobs (`ADR-011`, `ADR-012`):** Users may dispatch multiple concurrent jobs across garments freely. Each `POST /api/v1/tryon/jobs` checks `generation_cache` cleanly; cache misses insert a `tryon_jobs` row + commit **before** calling `JobDispatcher.enqueue_tryon(job.id)` (transactional outbox or post-commit dispatch so workers never read an uncommitted `job_id`).
+- **Refresh Token Rotation & Replay (`Option B`):** Executed inside `BEGIN; SELECT ... FROM refresh_tokens WHERE token_hash = :hash FOR UPDATE; ... COMMIT;` so concurrent refreshes serialize cleanly. Client apps use a single-flight lock; any duplicate arrival observes `used_at IS NOT NULL`, revokes the whole `token_family_id`, and updates `users.tokens_valid_after = NOW()`.
+- **Cache-Hit & Cache-Miss Job Lifecycle (`ADR-011`, `ADR-012`):** Every accepted `POST /api/v1/tryon/jobs` request creates an auditable `tryon_jobs` record (unless replaying an identical `Idempotency-Key`, which returns the existing `tryon_jobs` row via `INSERT ... ON CONFLICT (user_id, idempotency_key)` + payload comparison):
+  - **Cache Hit (`force_regenerate = FALSE`):** Inserts `tryon_jobs (status='succeeded', cache_hit=TRUE, cached_result_id=hit.result_id, completed_at=NOW())` and increments `generation_cache.hit_count` atomically inside one DB transaction without touching Taskiq.
+  - **Cache Miss or `force_regenerate = TRUE`:** Inserts `tryon_jobs (status='queued', cache_hit=FALSE)` and commits **before** calling `JobDispatcher.enqueue_tryon_job(job.id)` so workers never read uncommitted rows. When two identical requests arrive concurrently before cache population, both execute cleanly under unlimited V1 generation rules (`FR-JOB-004`) and the completing job upserts `generation_cache`.
 
 ### 5.3 Alembic Migration Strategy **[Confirmed (`TECHNOLOGY_DECISIONS.md §3`)]**
 - Use async Alembic (`env.py` with `asyncpg` + `run_sync`), explicit naming conventions (`pk_`, `fk_`, `uq_`, `ix_`, `ck_`) in SQLAlchemy `MetaData`, `lock_timeout = '3s'`, `statement_timeout = '15s'` on DDL sessions, and `CREATE INDEX CONCURRENTLY` (via `autocommit_block()`) on non-empty production tables.
 
 ---
 
-## 6. Sample PostgreSQL 16 DDL
+## 6. Complete Executable Initial Schema DDL (PostgreSQL 16)
+
+> **Validation Note:** The SQL below is dependency-ordered across all 17 core tables, composite tenant-ownership constraints, partial indexes, and cross-tenant invariant triggers so it executes cleanly in PostgreSQL 16 (`Alembic` initial migration).
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE EXTENSION IF NOT EXISTS citext;
 
+-- 1. Core Users & Preferences
 CREATE TABLE users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     display_name VARCHAR(100) NOT NULL,
@@ -365,11 +378,47 @@ CREATE TABLE users (
     adult_confirmed_at TIMESTAMPTZ NOT NULL,
     account_status VARCHAR(24) NOT NULL DEFAULT 'active'
         CHECK (account_status IN ('active', 'suspended', 'pending_deletion')),
+    tokens_valid_after TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     deleted_at TIMESTAMPTZ NULL
 );
 
+CREATE TABLE user_identities (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider VARCHAR(32) NOT NULL DEFAULT 'password',
+    identifier CITEXT NOT NULL,
+    password_hash TEXT NULL,
+    last_login_at TIMESTAMPTZ NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_identities_provider_identifier UNIQUE (provider, identifier)
+);
+
+CREATE TABLE refresh_tokens (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_family_id UUID NOT NULL,
+    token_hash CHAR(64) NOT NULL UNIQUE,
+    user_agent VARCHAR(255) NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    used_at TIMESTAMPTZ NULL,
+    revoked_at TIMESTAMPTZ NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE user_preferences (
+    user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    location VARCHAR(120) NULL,
+    preferred_categories TEXT[] NOT NULL DEFAULT '{}'::text[],
+    preferred_styles TEXT[] NOT NULL DEFAULT '{}'::text[],
+    theme VARCHAR(10) NOT NULL DEFAULT 'light' CHECK (theme IN ('light', 'dark')),
+    image_privacy_mode VARCHAR(32) NOT NULL DEFAULT 'private_signed',
+    show_ai_badges BOOLEAN NOT NULL DEFAULT TRUE,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 2. Person Profiles & Reusable Representations
 CREATE TABLE person_profiles (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -383,6 +432,8 @@ CREATE TABLE person_profiles (
     height_px INTEGER NULL,
     validation_status VARCHAR(24) NOT NULL DEFAULT 'pending_upload'
         CHECK (validation_status IN ('pending_upload', 'validating', 'ready', 'rejected', 'failed')),
+    pending_upload_id UUID NULL,
+    pending_upload_expires_at TIMESTAMPTZ NULL,
     rejection_code VARCHAR(64) NULL,
     rejection_message TEXT NULL,
     kms_key_context_id VARCHAR(128) NULL,
@@ -396,6 +447,81 @@ CREATE TABLE person_profiles (
     )
 );
 
+CREATE TABLE person_representations (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    person_profile_id UUID NOT NULL REFERENCES person_profiles(id) ON DELETE CASCADE,
+    repr_version INTEGER NOT NULL DEFAULT 1,
+    status VARCHAR(20) NOT NULL DEFAULT 'computing'
+        CHECK (status IN ('computing', 'ready', 'failed', 'superseded')),
+    canonical_s3_key TEXT NOT NULL,
+    canonical_alt_s3_key TEXT NULL,
+    pose_keypoints_s3_key TEXT NOT NULL,
+    silhouette_mask_s3_key TEXT NOT NULL,
+    face_mask_s3_key TEXT NULL,
+    torso_bbox_json JSONB NOT NULL,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_person_repr_version UNIQUE (person_profile_id, repr_version)
+);
+
+-- 3. Garments, Extraction Assets & Wardrobe
+CREATE TABLE garments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    owner_user_id UUID NULL REFERENCES users(id) ON DELETE CASCADE,
+    is_system_catalog BOOLEAN NOT NULL DEFAULT FALSE,
+    name VARCHAR(160) NOT NULL,
+    category VARCHAR(24) NOT NULL
+        CHECK (category IN ('upper_body', 'lower_body', 'outerwear', 'other')),
+    subcategory VARCHAR(48) NOT NULL,
+    is_tryon_supported BOOLEAN NOT NULL DEFAULT FALSE,
+    extraction_status VARCHAR(28) NOT NULL DEFAULT 'pending_upload'
+        CHECK (extraction_status IN ('pending_upload', 'processing', 'needs_confirmation', 'ready', 'rejected')),
+    pending_upload_id UUID NULL,
+    pending_upload_expires_at TIMESTAMPTZ NULL,
+    user_confirmed_at TIMESTAMPTZ NULL,
+    color VARCHAR(64) NULL,
+    color_hex CHAR(7) NULL,
+    pattern VARCHAR(32) NULL,
+    sleeve_type VARCHAR(24) NULL,
+    style_type VARCHAR(32) NULL,
+    fit_type VARCHAR(24) NULL,
+    brand VARCHAR(80) NULL,
+    price_inr NUMERIC(10, 2) NULL,
+    import_source VARCHAR(24) NOT NULL DEFAULT 'Upload',
+    source_url TEXT NULL,
+    garment_version INTEGER NOT NULL DEFAULT 1,
+    predicted_attrs_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    rejection_reason TEXT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    deleted_at TIMESTAMPTZ NULL,
+    CONSTRAINT ck_garment_catalog_owner CHECK (
+        (is_system_catalog = TRUE AND owner_user_id IS NULL) OR
+        (is_system_catalog = FALSE AND owner_user_id IS NOT NULL)
+    )
+);
+
+CREATE TABLE garment_assets (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    garment_id UUID NOT NULL REFERENCES garments(id) ON DELETE CASCADE,
+    asset_role VARCHAR(28) NOT NULL
+        CHECK (asset_role IN ('sanitized_original', 'isolated_clean', 'segmentation_mask', 'thumbnail')),
+    s3_key TEXT NOT NULL,
+    mime_type VARCHAR(32) NOT NULL,
+    width_px INTEGER NOT NULL,
+    height_px INTEGER NOT NULL,
+    mask_iou_or_conf REAL NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE wardrobe_items (
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    garment_id UUID NOT NULL REFERENCES garments(id) ON DELETE CASCADE,
+    added_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, garment_id)
+);
+
+-- 4. Try-On Jobs, Results, Generation Cache & Outfits
 CREATE TABLE tryon_jobs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -407,6 +533,7 @@ CREATE TABLE tryon_jobs (
     status VARCHAR(20) NOT NULL DEFAULT 'queued'
         CHECK (status IN ('queued', 'processing', 'moderating', 'retrying', 'succeeded', 'failed', 'timed_out', 'cancelled')),
     cache_hit BOOLEAN NOT NULL DEFAULT FALSE,
+    cached_result_id UUID NULL,
     cache_key CHAR(64) NOT NULL,
     provider VARCHAR(32) NOT NULL,
     model_version VARCHAR(64) NOT NULL,
@@ -418,12 +545,168 @@ CREATE TABLE tryon_jobs (
     started_at TIMESTAMPTZ NULL,
     completed_at TIMESTAMPTZ NULL,
     duration_ms INTEGER NULL,
-    estimated_cost_usd NUMERIC(10, 5) NULL
+    estimated_cost_usd NUMERIC(10, 5) NULL,
+    CONSTRAINT uq_jobs_id_user UNIQUE (id, user_id)
 );
 
-CREATE UNIQUE INDEX uq_jobs_idempotency
-    ON tryon_jobs (user_id, idempotency_key)
-    WHERE idempotency_key IS NOT NULL;
+CREATE TABLE tryon_results (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    job_id UUID NOT NULL UNIQUE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    person_profile_id UUID NOT NULL REFERENCES person_profiles(id) ON DELETE CASCADE,
+    garment_id UUID NOT NULL REFERENCES garments(id) ON DELETE CASCADE,
+    preview_s3_key TEXT NOT NULL,
+    width_px INTEGER NOT NULL,
+    height_px INTEGER NOT NULL,
+    provenance_status VARCHAR(32) NOT NULL DEFAULT 'pending'
+        CHECK (provenance_status IN ('pending', 'c2pa_signed', 'iptc_only', 'unsigned')),
+    moderation_status VARCHAR(24) NOT NULL DEFAULT 'passed'
+        CHECK (moderation_status IN ('passed', 'blocked')),
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    deleted_at TIMESTAMPTZ NULL,
+    CONSTRAINT uq_results_id_user UNIQUE (id, user_id),
+    CONSTRAINT fk_results_job_owner FOREIGN KEY (job_id, user_id)
+        REFERENCES tryon_jobs(id, user_id) ON DELETE CASCADE
+);
+
+ALTER TABLE tryon_jobs
+    ADD CONSTRAINT fk_tryon_jobs_cached_result
+    FOREIGN KEY (cached_result_id) REFERENCES tryon_results(id) ON DELETE SET NULL;
+
+CREATE TABLE generation_cache (
+    cache_key CHAR(64) PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    result_id UUID NOT NULL,
+    hit_count INTEGER NOT NULL DEFAULT 0,
+    expires_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT fk_cache_result_owner FOREIGN KEY (result_id, user_id)
+        REFERENCES tryon_results(id, user_id) ON DELETE CASCADE
+);
+
+CREATE TABLE outfits (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name VARCHAR(120) NOT NULL,
+    person_profile_id UUID NOT NULL REFERENCES person_profiles(id) ON DELETE CASCADE,
+    source_result_id UUID NULL REFERENCES tryon_results(id) ON DELETE SET NULL,
+    saved_image_s3_key TEXT NOT NULL,
+    customization_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    notes TEXT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    deleted_at TIMESTAMPTZ NULL,
+    CONSTRAINT uq_outfits_id_user UNIQUE (id, user_id)
+);
+
+CREATE TABLE outfit_items (
+    outfit_id UUID NOT NULL REFERENCES outfits(id) ON DELETE CASCADE,
+    slot VARCHAR(20) NOT NULL CHECK (slot IN ('upper_body', 'lower_body', 'outerwear')),
+    garment_id UUID NULL REFERENCES garments(id) ON DELETE SET NULL,
+    item_snapshot_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    PRIMARY KEY (outfit_id, slot)
+);
+
+-- 5. Privacy Consent, 72h Deletion & Non-PII Audit Logs
+CREATE TABLE consent_records (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    consent_type VARCHAR(40) NOT NULL,
+    policy_version VARCHAR(24) NOT NULL,
+    granted BOOLEAN NOT NULL,
+    ip_prefix VARCHAR(45) NULL,
+    granted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE deletion_requests (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NULL REFERENCES users(id) ON DELETE SET NULL,
+    actor_user_hash CHAR(64) NOT NULL,
+    target_type VARCHAR(24) NOT NULL
+        CHECK (target_type IN ('account', 'person_profile', 'garment', 'outfit', 'tryon_result')),
+    target_id UUID NOT NULL,
+    s3_keys_to_purge JSONB NOT NULL DEFAULT '[]'::jsonb,
+    status VARCHAR(24) NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 's3_purged', 'completed', 'failed_retry')),
+    requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    sla_deadline_at TIMESTAMPTZ NOT NULL,
+    s3_purged_at TIMESTAMPTZ NULL,
+    kms_shredded_at TIMESTAMPTZ NULL,
+    completed_at TIMESTAMPTZ NULL
+);
+
+CREATE TABLE audit_logs (
+    id BIGSERIAL PRIMARY KEY,
+    actor_user_hash CHAR(64) NULL,
+    event_type VARCHAR(64) NOT NULL,
+    resource_type VARCHAR(32) NULL,
+    resource_id UUID NULL,
+    outcome VARCHAR(24) NOT NULL CHECK (outcome IN ('success', 'denied', 'error')),
+    metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 6. Cross-Tenant Invariant Guard for Nullable-Owner Shared Catalog/Sample References
+CREATE OR REPLACE FUNCTION fn_guard_cross_tenant_refs()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_profile_owner UUID;
+    v_profile_sample BOOLEAN;
+    v_repr_profile UUID;
+    v_garment_owner UUID;
+    v_garment_catalog BOOLEAN;
+BEGIN
+    IF TG_TABLE_NAME IN ('tryon_jobs', 'outfits') THEN
+        SELECT user_id, is_sample_model INTO v_profile_owner, v_profile_sample
+        FROM person_profiles WHERE id = NEW.person_profile_id;
+        IF NOT FOUND OR (NOT v_profile_sample AND v_profile_owner <> NEW.user_id) THEN
+            RAISE EXCEPTION 'Cross-tenant person_profile reference denied (%)', NEW.person_profile_id;
+        END IF;
+    END IF;
+
+    IF TG_TABLE_NAME = 'tryon_jobs' THEN
+        SELECT person_profile_id INTO v_repr_profile
+        FROM person_representations WHERE id = NEW.person_repr_id;
+        IF NOT FOUND OR v_repr_profile <> NEW.person_profile_id THEN
+            RAISE EXCEPTION 'person_repr_id does not belong to person_profile_id';
+        END IF;
+    END IF;
+
+    IF TG_TABLE_NAME IN ('tryon_jobs', 'wardrobe_items') THEN
+        SELECT owner_user_id, is_system_catalog INTO v_garment_owner, v_garment_catalog
+        FROM garments WHERE id = NEW.garment_id;
+        IF NOT FOUND OR (NOT v_garment_catalog AND v_garment_owner <> NEW.user_id) THEN
+            RAISE EXCEPTION 'Cross-tenant garment reference denied (%)', NEW.garment_id;
+        END IF;
+    END IF;
+
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_tryon_jobs_tenant_guard
+    BEFORE INSERT OR UPDATE ON tryon_jobs
+    FOR EACH ROW EXECUTE FUNCTION fn_guard_cross_tenant_refs();
+
+CREATE TRIGGER trg_outfits_tenant_guard
+    BEFORE INSERT OR UPDATE ON outfits
+    FOR EACH ROW EXECUTE FUNCTION fn_guard_cross_tenant_refs();
+
+CREATE TRIGGER trg_wardrobe_tenant_guard
+    BEFORE INSERT OR UPDATE ON wardrobe_items
+    FOR EACH ROW EXECUTE FUNCTION fn_guard_cross_tenant_refs();
+
+-- 7. Key Partial & Unique Indexes
+CREATE INDEX idx_users_active ON users (id) WHERE deleted_at IS NULL;
+CREATE INDEX idx_refresh_family ON refresh_tokens (token_family_id, user_id);
+CREATE INDEX idx_profiles_user_active ON person_profiles (user_id, created_at DESC) WHERE deleted_at IS NULL;
+CREATE UNIQUE INDEX uq_active_person_repr ON person_representations (person_profile_id) WHERE is_active = TRUE;
+CREATE INDEX idx_garments_owner_active ON garments (owner_user_id, category, is_tryon_supported) WHERE deleted_at IS NULL;
+CREATE INDEX idx_jobs_user_status ON tryon_jobs (user_id, queued_at DESC) INCLUDE (status, garment_id);
+CREATE UNIQUE INDEX uq_jobs_idempotency ON tryon_jobs (user_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
+CREATE INDEX idx_results_unsaved_expiry ON tryon_results (expires_at) WHERE deleted_at IS NULL;
+CREATE INDEX idx_deletions_pending ON deletion_requests (sla_deadline_at) WHERE status IN ('pending', 's3_purged', 'failed_retry');
 ```
 
 ---

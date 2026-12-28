@@ -38,10 +38,10 @@ Build and integrate the complete, unrestricted V1 application (supporting unlimi
 - **Deliverables:**
   - Modular FastAPI monolith (`/api/v1/`) with Pydantic error envelopes, `healthz`/`readyz`, structured logging, and config management.
   - PostgreSQL 16 + async SQLAlchemy 2.0 + initial Alembic migrations (`users`, `user_identities`, `refresh_tokens`, `user_preferences`, `consent_records`, `deletion_requests`, `audit_logs`, plus seeded built-in sample models and 31 system catalog garments).
-  - Argon2id auth, Ed25519 JWT access + rotating refresh tokens with reuse revocation, 18+ attestation, conservative IP registration rate limit (`PQ-006`), strict `user_id` data isolation (`FR-AUTH-006`).
+  - Argon2id auth, Ed25519 JWT access + Option B rotating refresh tokens (`token_family_id`, `used_at`, `revoked_at`) with `FOR UPDATE` replay revocation, `users.tokens_valid_after` + Redis guard w/ PostgreSQL outage fallback, 18+ attestation, conservative IP registration rate limit (`PQ-006`), strict `user_id` data isolation & DB cross-tenant triggers (`FR-AUTH-006`).
   - Zero account caps, zero OTP/OAuth, zero quota/credit/payment tables (`ADR-003`, `ADR-012`).
-- **Acceptance Criteria:** Unrestricted concurrent signups succeed cleanly; cross-user resource fetches return `404`; refresh replay revokes token family; rate limiter stops scripted bursts without blocking normal multi-account QA.
-- **Testing Requirements:** Async `pytest` suite covering concurrent registration, token rotation replay attack, IDOR ownership isolation across every endpoint, and Alembic upgrade/downgrade tests.
+- **Acceptance Criteria:** Unrestricted concurrent signups succeed cleanly; cross-user resource fetches return `404`; refresh replay revokes token family + bumps `tokens_valid_after`; `logout all`, suspension, and deletion revoke JWTs immediately even during Redis outage; rate limiter stops scripted bursts without blocking normal multi-account QA.
+- **Testing Requirements:** Async `pytest` suite covering concurrent registration, concurrent `refresh_tokens` `FOR UPDATE` replay attack, Redis-down PostgreSQL `tokens_valid_after` fallback, IDOR & trigger cross-tenant isolation across every endpoint, and full Alembic upgrade/downgrade tests.
 - **Risks:** Blocking async event loop on Argon2id CPU hashing → mitigate via bounded threadpool executor.
 - **Completion Condition:** All auth/isolation integration tests pass in CI against Dockerized Postgres & Redis.
 
@@ -51,7 +51,7 @@ Build and integrate the complete, unrestricted V1 application (supporting unlimi
   - Private S3 storage adapter (`ap-south-1` recommended) with short-lived pre-signed `PUT`/`GET` URLs (`Cache-Control: private, no-store`), `staging/` 24h cleanup, `previews/unsaved/` 7-day lifecycle rule, and noncurrent-version disabled/24h rule.
   - `JobDispatcher` port implemented with `Taskiq + Redis` (`ADR-022`), DLQ logging, and admin cost/health telemetry alerts.
   - Profile, garment, outfit, and full-account deletion endpoints triggering `deleted_at = NOW()` at `T=0` and async 72h purge worker (`ADR-014`).
-- **Acceptance Criteria:** Deleted accounts immediately fail token refresh & signed URL requests; worker verifies S3 `DeleteObjects` and hard-deletes PII rows while leaving non-PII `deletion_requests` / `audit_logs` tombstones.
+- **Acceptance Criteria:** Deleted accounts immediately reject token refreshes, existing JWTs (`tokens_valid_after`), all API reads (`404`), and **new** signed-URL issuance (while any already-minted S3 URLs expire cleanly within `5–15 min` TTL or earlier async S3 `DeleteObject`); worker verifies `DeleteObjects` and hard-deletes PII rows while leaving non-PII `deletion_requests` / `audit_logs` tombstones.
 - **Testing Requirements:** E2E test simulating upload → delete → immediate `404` access check → worker purge verification against LocalStack/MinIO and real test S3 bucket.
 - **Risks:** S3 partial-delete errors or backup misconceptions (`TQ-013`) → mitigate with idempotent retry sweeps + explicit backup expiry disclosures.
 - **Completion Condition:** 72h deletion workflow passes end-to-end automated verification.
@@ -59,7 +59,7 @@ Build and integrate the complete, unrestricted V1 application (supporting unlimi
 ### `M1.3` — Personal Profiles, Sanitization & Validation Gates
 - **Dependencies:** `M1.2`
 - **Deliverables:**
-  - Consent-gated profile creation (`upper_body` / `full_body`, self-portrait attestation), direct S3 upload URL flow, and sandboxed CPU sanitization worker (magic-byte check, pixel bomb cap, full decode & EXIF/GPS strip).
+  - Consent-gated profile creation (`upper_body` / `full_body`, self-portrait attestation), direct S3 SigV4 `Content-Length` upload flow with `pending_upload_id` + `S3 HeadObject` verification on `/confirm`, and sandboxed CPU sanitization worker (magic-byte check, pixel bomb cap, full decode & EXIF/GPS strip).
   - Baseline validation gate (`OpenCV` blur/light, `YuNet` + `MediaPipe` front-face & standing pose, mirror-selfie check, `Apache-2.0` NSFW filter) + precomputation of reusable `person_representations` (`768×1024` canonical portrait, `DWPose ONNX`, `BiRefNet` masks).
 - **Acceptance Criteria:** Unsuitable photos (crossed arms, multi-person, blurry, chest-occluding mirror selfies) reject cleanly with actionable messages and zero persistent retention; valid photos transition to `ready` with cached `person_repr`.
 - **Testing Requirements:** Unit + integration tests with benign malformed/EXIF-laden polyglot files, cropped framing mismatches, and sample valid standing portraits.
@@ -81,7 +81,7 @@ Build and integrate the complete, unrestricted V1 application (supporting unlimi
 - **Dependencies:** `M1.3`, `M1.4`, `M0-B`
 - **Deliverables:**
   - `TryOnProvider` implementation for Vertex AI `virtual-try-on-001` (`asia-southeast1`), post-generation NSFW screening, `c2pa-python` post-encode signing (`TQ-015`), and S3 `previews/unsaved/` write (`7d` TTL).
-  - Deterministic `generation_cache` hit/miss lookup, `force_regenerate` manual Regenerate (`ADR-011`), proposed 1× transient retry & `90s` timeout handling, configurable queue backpressure (`NFR-AVAIL-001`).
+  - Deterministic `generation_cache` hit/miss lookup persisting auditable `tryon_jobs` rows for **both** cache hits (`cached_result_id`) and misses, `Idempotency-Key` replay/conflict handling, `force_regenerate` manual Regenerate (`ADR-011`), proposed 1× transient retry & `90s` timeout handling, configurable queue backpressure (`NFR-AVAIL-001`).
   - Save Outfit (`S3 CopyObject` `previews/unsaved/` → `saved/`), rename/delete outfits, and side-by-side 2–3 Compare Outfits endpoint.
 - **Acceptance Criteria:** Cache hits serve existing outputs in `<1s` without calling AI provider; cache misses complete async lifecycle without blocking FastAPI; unlimited concurrent/repeated jobs execute cleanly with zero quota barriers.
 - **Testing Requirements:** Mocked + live Vertex AI integration tests covering timeout, simulated transient 503 auto-retry, cache hit/bypass, post-gen safety block, and Save/Compare hydration.

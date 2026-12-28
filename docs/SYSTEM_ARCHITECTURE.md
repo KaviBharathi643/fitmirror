@@ -105,14 +105,16 @@ sequenceDiagram
     User->>SPA: Select validated Profile + V1 Top -> Click Generate
     SPA->>API: POST /api/v1/tryon/jobs (Idempotency-Key, profile_id, garment_id)
     API->>DB: Verify ownership, validation_status=ready, is_tryon_supported=true
-    API->>DB: Lookup generation_cache (unless force_regenerate=true)
+    API->>DB: Check Idempotency-Key replay (return existing job_id or 409 on payload mismatch)
+    API->>DB: Lookup generation_cache (if !force_regenerate)
     alt Cache Hit
+        API->>DB: Insert tryon_jobs (status=succeeded, cache_hit=true, cached_result_id) & hit_count+1
         API->>S3: Mint 15-min signed GET URL
-        API-->>SPA: 200 OK (status=succeeded, cache_hit=true, preview_url)
-    else Cache Miss
+        API-->>SPA: 200 OK (job_id, status=succeeded, cache_hit=true, preview_url)
+    else Cache Miss or force_regenerate=true
         API->>API: Check configurable queue backpressure depth (NFR-AVAIL-001)
-        API->>DB: Insert tryon_jobs (status=queued) & COMMIT
-        API->>Redis: JobDispatcher.enqueue_tryon(job_id)
+        API->>DB: Insert tryon_jobs (status=queued, cache_hit=false) & COMMIT
+        API->>Redis: JobDispatcher.enqueue_tryon_job(job_id)
         API-->>SPA: 202 Accepted (job_id, poll_url)
         Worker->>Redis: Pop task & acquire job_id
         Worker->>DB: Update status=processing, started_at=NOW()
@@ -140,12 +142,12 @@ sequenceDiagram
 | Component | Confirmed / Status | Core Responsibilities | Forbidden / Out-of-Scope Responsibilities |
 | :--- | :--- | :--- | :--- |
 | **React 19 + Vite SPA** | **Confirmed** | Responsive studio UI, direct S3 PUT uploads, job progress polling, `AI-Generated Preview` badge, outfit compare, onboarding. | Direct AWS S3 secret holding; client-side quota logic; AI inference. |
-| **FastAPI Control Plane** | **Confirmed** | `/api/v1/` REST routing, JWT + Argon2id auth, RBAC & `user_id` scoping, SSRF-hardened URL metadata, S3 signing, cache lookups, idempotent job submission. | Blocking on image decode/PIL/CUDA/S3 binary streaming; running PyTorch in API workers. |
-| **PostgreSQL 16 + SQLAlchemy 2.0 + Alembic** | **Confirmed** | ACID persistence for users, profiles, `person_representations`, garments, jobs, results, cache keys, outfits, consents, `deletion_requests`, non-PII `audit_logs`. | Storing raw portrait/garment blobs, numpy tensors, or quota/billing tables. |
-| **Redis / Valkey + Taskiq (`JobDispatcher`)** | **Confirmed** | Async CPU task brokering, conservative IP sliding-window rate limits, short-TTL revoked JWT cache, queue backpressure depth gauges. | Primary durable source of truth for jobs/outfits (Postgres owns truth). |
+| **FastAPI Control Plane** | **Confirmed** | `/api/v1/` REST routing, Argon2id + Ed25519 JWT + `tokens_valid_after`/Redis revocation guard (w/ DB fallback), `S3 HeadObject` upload check, SSRF-hardened URL metadata, S3 signing (`5–15 min`), cache lookups + `tryon_jobs` audit rows, idempotent job submission. | Blocking on image decode/PIL/CUDA/S3 binary streaming; running PyTorch in API workers. |
+| **PostgreSQL 16 + SQLAlchemy 2.0 + Alembic** | **Confirmed** | ACID persistence for users (`tokens_valid_after`), `refresh_tokens` (Option B), profiles, `person_representations`, garments, jobs, results, cache keys, outfits, consents, `deletion_requests`, non-PII `audit_logs`. | Storing raw portrait/garment blobs, numpy tensors, or quota/billing tables. |
+| **Redis / Valkey + Taskiq (`JobDispatcher`)** | **Confirmed** | Async CPU task brokering, conservative IP sliding-window rate limits, short-TTL `auth_guard` & `revoked_jti` caches (with Postgres fallback on Redis outage), queue backpressure depth gauges. | Primary durable source of truth for jobs/outfits/deletions (Postgres owns truth). |
 | **CPU / Light-GPU Sanitization Workers** | **Recommended** | Sandboxed binary magic-byte + pixel cap + EXIF strip; OpenCV/YuNet/MediaPipe/DWPose gating; NSFW screening; `c2pa-python` signing; Vertex AI dispatch; 72h purge sweep. | Direct client HTTP serving. |
 | **GPU Extraction & VTON Workers** | **Pending Benchmark** | `Grounded-SAM-2` + `BiRefNet` + `Florence-2` extraction/classification; self-hosted `FASHN VTON v1.5` (`segmentation_free=True`, **no** `fashn-human-parser`). | Running untrusted `AGPL-3.0` (`YOLO`, `NudeNet`) or `CC BY-NC` checkpoints. |
-| **AWS S3 (`ap-south-1` Mumbai)** | **Recommended — Pending Validation** | Private storage for `staging/`, `profiles/`, `garments/`, `previews/unsaved/` (7d TTL), `saved/`; pre-signed `PUT`/`GET`; zero public buckets. | Serving permanent public URLs; keeping unpurged object versions past 72h. |
+| **AWS S3 (`ap-south-1` Mumbai)** | **Recommended — Pending Validation** | Private storage for `staging/` (`24h`), `profiles/`, `garments/`, `previews/unsaved/` (`7d` TTL), `saved/`; pre-signed `PUT` (exact `Content-Length`) & short-TTL `GET` (`5m` portraits / `15m` previews; already-minted URLs bound by TTL or `DeleteObject`); zero public buckets. | Serving permanent public URLs; keeping unpurged object versions past 72h. |
 
 ---
 
@@ -238,6 +240,12 @@ class TryOnProvider(Protocol):
 - **Hard Timeout (`ADR-010` — Proposed):** Taskiq soft/hard execution limit of `90 s` marks uncompleted jobs `timed_out` cleanly; users see clear retry button with zero penalties.
 - **Dead-Letter Tracking:** Exhausted worker exceptions log structured errors + push task metadata to Redis DLQ list (`fitmirror:dlq`) for operator triage without leaking user portraits.
 - **Configurable Queue Backpressure (`NFR-AVAIL-001`):** `QueueBackpressurePolicy` reads configurable thresholds (`MAX_QUEUED_JOBS` / `MAX_QUEUE_AGE_SEC`) from environment config calibrated during Phase 3 load tests rather than hardcoded arbitrary numbers, returning `503 SERVICE_BUSY` + `Retry-After` only when workers saturate.
+
+### 6.4 Idempotency, Concurrent Requests, Cache-Hit Audit & Auth Guard Consistency
+- **Every Try-On Request Audited:** Both cache-hit and cache-miss paths persist a `tryon_jobs` row (`status = 'succeeded', cache_hit = TRUE, cached_result_id` on hit; `status = 'queued'` on miss) unless the client replays an identical `Idempotency-Key` (returns existing `job_id`; mismatched payload on reused key returns `409 IDEMPOTENCY_KEY_CONFLICT`).
+- **Concurrent Identical Requests:** Distinct/absent `Idempotency-Key` requests run freely without quota barriers; when cache is populated upon completion, `generation_cache` upserts atomically.
+- **Upload Integrity:** Client-declared `byte_size` and MIME type are never trusted; SigV4 `PUT` binds exact `Content-Length`, `confirm` verifies `pending_upload_id` + `S3 HeadObject`, and sanitization workers verify magic bytes + pixel decode.
+- **JWT & Signed URL Realism:** `users.tokens_valid_after` + Redis `auth_guard` (with PostgreSQL outage fallback) guarantees immediate revocation for `logout all`, replay, suspension, and deletion. Existing S3 pre-signed URLs cannot be instantaneously revoked by Postgres flags alone and remain capped by `5–15 min` TTLs or earlier async `DeleteObject`.
 
 ---
 

@@ -56,9 +56,9 @@ Collection endpoints support cursor pagination (`cursor`, `limit` default `20`, 
 }
 ```
 
-### 1.4 Signed URLs, Async Polling & Rate-Limiting Policy
-- **Direct Upload:** Client calls `/upload-url` → receives 5-min S3 pre-signed `PUT` URL → uploads directly to S3 `staging/` → calls `/confirm`.
-- **Signed Read URLs:** Responses return `{ "url": "...", "expires_at": "..." }` (`5–15 min` TTL, configurable).
+### 1.4 Signed URLs, Direct Upload Enforcement, Async Polling & Rate-Limiting Policy
+- **Direct Upload Enforcement (`SECURITY_AND_PRIVACY.md §3.1`):** Client requests `/upload-url` with `content_type`, `byte_size`, and optional `sha256_base64`. Server binds a 5-min `pending_upload_id` ticket to the resource and signs exact `Content-Type` + `Content-Length` inside the SigV4 pre-signed `PUT` URL. On `/confirm`, FastAPI synchronously verifies `pending_upload_id` ownership and `S3 HeadObject` (`1,024 .. 15,728,640` bytes) before dispatching the sanitization worker (which independently verifies magic bytes & pixel decode).
+- **Signed Read URLs & Honest Exposure Window (`SECURITY_AND_PRIVACY.md §4.1`):** Responses return `{ "url": "...", "expires_at": "..." }` with `Cache-Control: private, no-store, max-age=0`. Recommended TTLs: **`5 min`** for personal portraits/representations and **`15 min`** for generated previews/saved outfits. Setting `deleted_at` at `T=0` immediately prevents issuing **new** signed URLs; any already-minted S3 URL remains valid up to its short TTL or earlier async S3 `DeleteObject`.
 - **Async Polling (`GET /tryon/jobs/{job_id}`):** Recommended adaptive poll schedule: `1.5 s` for first `15 s`, then `2.5 s` up to `90 s` timeout (`Server-Sent Events` / WebSockets deferred optional enhancement). Honor `Retry-After` if `503 QUEUE_BACKPRESSURE` or `429 RATE_LIMIT_EXCEEDED` is returned.
 - **Abuse-Only Rate Limiting (`PQ-006`, `NFR-AVAIL-001`):** Conservative IP throttling protects signup/login/auth against automated floods without blocking shared carrier NATs or testing accounts. Global queue backpressure thresholds remain **configurable** (`503 SERVICE_BUSY` + `Retry-After`) based on Phase 3 empirical worker benchmarks.
 
@@ -111,20 +111,22 @@ Collection endpoints support cursor pagination (`cursor`, `limit` default `20`, 
 - **DB Entities:** `user_identities`, `users`, `refresh_tokens`, `audit_logs`.
 
 ### 2.3 `POST /api/v1/auth/refresh`
-- **Auth:** Public (requires valid opaque `refresh_token` in body or `HttpOnly` cookie).
-- **Purpose:** Atomically rotate refresh token and issue a fresh JWT access token. Replaying a rotated/revoked token revokes the entire `token_family_id`.
+- **Auth:** Public (requires valid opaque `refresh_token` in body or `HttpOnly` cookie). Clients must wrap refresh calls in an in-memory single-flight lock (`SYSTEM_ARCHITECTURE.md §7`).
+- **Purpose:** Atomically rotate refresh token (`Option B`: `FOR UPDATE` marks `used_at = NOW()` and inserts successor sharing `token_family_id`, without self-FK). Replaying an already-used or revoked token atomically revokes the entire `token_family_id`, bumps `users.tokens_valid_after = NOW()`, updates Redis `auth_guard:{user_id}`, and rejects active access tokens across Redis & PostgreSQL fallback.
 - **Request Body:** `{ "refresh_token": "<opaque_secret>" }`
 - **Response (`200 OK`):** `{ "tokens": { "access_token": "...", "refresh_token": "...", "token_type": "bearer", "expires_in": 900 } }`
-- **Status Codes:** `200`, `401 AUTH_TOKEN_INVALID_OR_EXPIRED`, `401 AUTH_TOKEN_REUSE_DETECTED`.
+- **Status Codes:** `200`, `401 AUTH_TOKEN_INVALID_OR_EXPIRED`, `401 AUTH_TOKEN_REUSE_DETECTED`, `403 ACCOUNT_SUSPENDED`.
 - **DB Entities:** `refresh_tokens`, `users`, `audit_logs`.
 
 ### 2.4 `POST /api/v1/auth/logout`
 - **Auth:** Bearer JWT (`current_user`).
-- **Purpose:** Revoke active refresh token (or `all_sessions = true` across user devices) and cache short-TTL access JTI revocation in Redis.
+- **Purpose:**
+  - When `all_sessions = false`: sets `revoked_at = NOW()` on the presented `refresh_token` in PostgreSQL and caches `revoked_jti:{jti}` in Redis (`<=15m` TTL). *(If Redis is unavailable during single-device logout, that access token expires naturally at `<=15m` while refresh is dead immediately.)*
+  - When `all_sessions = true`: revokes all active user `refresh_tokens` and sets `users.tokens_valid_after = NOW()` + updates Redis `auth_guard:{user_id}`, terminating **all** access tokens immediately even during a Redis outage via PostgreSQL fallback (`SECURITY_AND_PRIVACY.md §2.3`).
 - **Request Body:** `{ "refresh_token": "...", "all_sessions": false }`
 - **Response (`204 No Content`):** Empty body.
 - **Status Codes:** `204`, `401 UNAUTHORIZED`.
-- **DB Entities:** `refresh_tokens`, `audit_logs`.
+- **DB Entities:** `refresh_tokens`, `users`, `audit_logs`.
 
 ---
 
@@ -209,19 +211,19 @@ Collection endpoints support cursor pagination (`cursor`, `limit` default `20`, 
 
 ### 4.4 `POST /api/v1/profiles/{profile_id}/photo/upload-url`
 - **Auth:** Bearer JWT (`user`, owner-scoped).
-- **Purpose:** Issue a 5-min pre-signed S3 `PUT` URL to `staging/{user_id}/{upload_id}` (`ADR-016`).
-- **Request Body:** `{ "content_type": "image/jpeg", "byte_size": 2480192 }`
+- **Purpose:** Bind a 5-min `pending_upload_id` ticket to `person_profiles` and issue a pre-signed S3 `PUT` URL to `staging/{user_id}/{upload_id}` with SigV4-enforced `Content-Type` and exact `Content-Length` (`ADR-016`, `SECURITY_AND_PRIVACY.md §3.1`).
+- **Request Body:** `{ "content_type": "image/jpeg", "byte_size": 2480192, "sha256_base64": null }`
 - **Validation Rules:** `content_type` in `['image/jpeg', 'image/png', 'image/webp']`; `1024 <= byte_size <= 15728640` (15 MB).
-- **Response (`200 OK`):** `{ "upload_id": "uuid", "upload_url": "https://s3...", "required_headers": { "Content-Type": "image/jpeg" }, "expires_at": "..." }`
+- **Response (`200 OK`):** `{ "upload_id": "uuid", "upload_url": "https://s3...", "required_headers": { "Content-Type": "image/jpeg", "Content-Length": "2480192" }, "expires_at": "..." }`
 - **Status Codes:** `200`, `401`, `404`, `422 INVALID_UPLOAD_PARAMS`, `429 RATE_LIMIT_EXCEEDED`.
 - **DB Entities:** `person_profiles`.
 
 ### 4.5 `POST /api/v1/profiles/{profile_id}/photo/confirm`
 - **Auth:** Bearer JWT (`user`, owner-scoped).
-- **Purpose:** Trigger async `Taskiq` person sanitization, pose/mirror-selfie/NSFW validation, and reusable `person_representations` precomputation (`AI_ENGINE_SPEC.md §2–3`).
+- **Purpose:** Verify `upload_id == profile.pending_upload_id` (unexpired), run synchronous **`S3 HeadObject`** check validating object existence, actual `ContentLength` (`1,024 .. 15,728,640` bytes), and checksum if supplied, clear upload ticket, and dispatch async `Taskiq` sanitization (`magic-byte` + EXIF strip), pose/mirror-selfie/NSFW validation, and reusable `person_representations` precomputation (`AI_ENGINE_SPEC.md §2–3`).
 - **Request Body:** `{ "upload_id": "uuid" }`
 - **Response (`202 Accepted`):** `{ "profile_id": "uuid", "validation_status": "validating", "poll_url": "/api/v1/profiles/{profile_id}/validation-status" }`
-- **Status Codes:** `202`, `401`, `404`, `409 STAGING_OBJECT_NOT_FOUND`.
+- **Status Codes:** `202`, `401`, `404`, `409 UPLOAD_TICKET_MISMATCH_OR_EXPIRED`, `409 STAGING_OBJECT_NOT_FOUND`, `413 PAYLOAD_TOO_LARGE`.
 - **DB Entities:** `person_profiles`, `person_representations`.
 
 ### 4.6 `GET /api/v1/profiles/{profile_id}/validation-status`
@@ -252,9 +254,9 @@ Collection endpoints support cursor pagination (`cursor`, `limit` default `20`, 
 
 ### 5.2 `POST /api/v1/garments/upload-url` & `POST /api/v1/garments/{garment_id}/confirm-upload`
 - **Auth:** Bearer JWT (`user`).
-- **Purpose:** Issue pre-signed S3 `PUT` URL (creating a `pending_upload` `garments` row or attaching `optional_draft_garment_id` from `/import-url`) and dispatch async sanitization + `Grounded-SAM-2` / `BiRefNet` + `Florence-2` / `SigLIP 2` extraction & classification (`AI_ENGINE_SPEC.md §4`).
-- **Upload-URL Request Body:** `{ "content_type": "image/jpeg", "byte_size": 1843200, "draft_garment_id": null }`
-- **Upload-URL Response (`200 OK`):** `{ "garment_id": "uuid", "upload_id": "uuid", "upload_url": "https://s3...", "required_headers": { "Content-Type": "image/jpeg" }, "expires_at": "..." }`
+- **Purpose:** Bind a 5-min `pending_upload_id` ticket to a new `garments` draft (or `draft_garment_id` from `/import-url`) and issue a SigV4 `Content-Length`-enforced pre-signed S3 `PUT` URL. On `/confirm-upload`, synchronously verify `pending_upload_id` + **`S3 HeadObject`** size (`1,024 .. 15,728,640` bytes) and dispatch async sanitization (`magic-byte` + EXIF strip) + `Grounded-SAM-2` / `BiRefNet` + `Florence-2` / `SigLIP 2` extraction & classification (`AI_ENGINE_SPEC.md §4`).
+- **Upload-URL Request Body:** `{ "content_type": "image/jpeg", "byte_size": 1843200, "sha256_base64": null, "draft_garment_id": null }`
+- **Upload-URL Response (`200 OK`):** `{ "garment_id": "uuid", "upload_id": "uuid", "upload_url": "https://s3...", "required_headers": { "Content-Type": "image/jpeg", "Content-Length": "1843200" }, "expires_at": "..." }`
 - **Confirm Request Body:** `{ "upload_id": "uuid", "crop_bbox": [x1, y1, x2, y2] }` (`crop_bbox` normalized `0..1` optional user override for cluttered/model-worn fallback).
 - **Response (`202 Accepted`):**
 ```json
@@ -265,7 +267,7 @@ Collection endpoints support cursor pagination (`cursor`, `limit` default `20`, 
 }
 ```
 - **When extraction completes (`GET /api/v1/garments/{garment_id}`):** Returns `extraction_status: "needs_confirmation"` (or `"ready"` / `"rejected"`), signed `isolated_image_url`, `mask_preview_url`, extraction confidence, predicted attributes, and computed `is_tryon_supported` flag.
-- **Status Codes:** `200`/`202`, `401`, `404`, `409`, `422`.
+- **Status Codes:** `200`/`202`, `401`, `404`, `409 UPLOAD_TICKET_MISMATCH_OR_EXPIRED`, `409 STAGING_OBJECT_NOT_FOUND`, `413 PAYLOAD_TOO_LARGE`, `422`.
 - **DB Entities:** `garments`, `garment_assets`.
 
 ### 5.3 `POST /api/v1/garments/import-url`
@@ -341,7 +343,7 @@ Collection endpoints support cursor pagination (`cursor`, `limit` default `20`, 
 
 ### 7.1 `POST /api/v1/tryon/jobs`
 - **Auth:** Bearer JWT (`user`). Supports `Idempotency-Key` header.
-- **Purpose:** Initiate single upper-body virtual try-on generation (`ADR-008`, `ADR-009`). **Unlimited generations & concurrent requests allowed (`FR-JOB-004`).** Checks `generation_cache` first unless `force_regenerate = true`.
+- **Purpose:** Initiate single upper-body virtual try-on generation (`ADR-008`, `ADR-009`). **Unlimited generations & concurrent requests allowed (`FR-JOB-004`).** Every accepted non-replayed request persists an auditable `tryon_jobs` row—including cache hits (`status = "succeeded"`, `cache_hit = true`, `cached_result_id = hit.result_id`).
 - **Request Body:**
 ```json
 {
@@ -354,9 +356,11 @@ Collection endpoints support cursor pagination (`cursor`, `limit` default `20`, 
   }
 }
 ```
-- **Validation Rules:**
-  - `person_profile` must belong to user (or be a system sample) and have `validation_status == 'ready'` + active `person_representation`.
-  - `garment` must be owned by user (or system catalog), have `extraction_status == 'ready'`, AND `is_tryon_supported === true`. Otherwise `422 GARMENT_NOT_TRYON_SUPPORTED`.
+- **Execution, Idempotency & Concurrency Rules:**
+  1. **Ownership & Eligibility:** `person_profile` must belong to user (or be a system sample) with `validation_status == 'ready'` + active `person_representation`. `garment` must be owned by user (or system catalog) with `extraction_status == 'ready'` AND `is_tryon_supported === true` (else `422 GARMENT_NOT_TRYON_SUPPORTED`).
+  2. **Idempotency Replay:** If `Idempotency-Key` matches an existing row in `tryon_jobs (user_id, idempotency_key)`: if `(person_profile_id, garment_id, force_regenerate)` match, immediately return that existing `job_id` (`200`/`202`, header `X-Idempotency-Replayed: true`) with zero duplicate enqueueing; if payload differs, return `409 IDEMPOTENCY_KEY_CONFLICT`.
+  3. **Cache Hit (`force_regenerate == false`):** Lookup `generation_cache JOIN tryon_results` (`expires_at > NOW() AND deleted_at IS NULL`). On hit, atomically insert a `tryon_jobs` row (`status = 'succeeded'`, `cache_hit = true`, `cached_result_id = hit.result_id`, `completed_at = NOW()`), increment `generation_cache.hit_count`, commit, and return `200 OK` with `job_id`, `status: "succeeded"`, `cache_hit: true`, and `result`.
+  4. **Cache Miss or `force_regenerate == true`:** Check configurable queue backpressure (`NFR-AVAIL-001`), insert `tryon_jobs` (`status = 'queued'`, `cache_hit = false`), commit, dispatch via `JobDispatcher`, and return `202 Accepted`. Concurrent identical requests with distinct/absent `Idempotency-Key` headers execute independently without restriction.
 - **Response (`200 OK` on Cache Hit OR `202 Accepted` on Enqueued Async Job):**
 ```json
 {
@@ -372,8 +376,8 @@ Collection endpoints support cursor pagination (`cursor`, `limit` default `20`, 
   "queued_at": "2026-12-28T11:32:00Z"
 }
 ```
-*(When `cache_hit: true`, `status: "succeeded"` and `result` is populated inline with signed preview URL.)*
-- **Status Codes:** `200` (cache hit), `202` (queued), `401`, `404`, `409 PROFILE_NOT_READY`, `422 GARMENT_NOT_TRYON_SUPPORTED`, `503 QUEUE_BACKPRESSURE` (only if global capacity threshold exceeded `NFR-AVAIL-001`, with `Retry-After`).
+*(When `cache_hit: true`, `status: "succeeded"` and `result` is populated inline with a short-lived signed preview URL; `GET /api/v1/tryon/jobs/{job_id}` returns the identical structure via `cached_result_id`.)*
+- **Status Codes:** `200` (cache hit or terminal idempotent replay), `202` (queued or in-flight idempotent replay), `401`, `404`, `409 PROFILE_NOT_READY`, `409 IDEMPOTENCY_KEY_CONFLICT`, `422 GARMENT_NOT_TRYON_SUPPORTED`, `503 QUEUE_BACKPRESSURE` (only if global capacity threshold exceeded `NFR-AVAIL-001`, with `Retry-After`).
 - **DB Entities:** `tryon_jobs`, `generation_cache`, `tryon_results`, `person_profiles`, `person_representations`, `garments`.
 
 ### 7.2 `GET /api/v1/tryon/jobs/{job_id}` & `GET /api/v1/tryon/jobs`

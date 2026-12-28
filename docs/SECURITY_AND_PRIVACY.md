@@ -40,15 +40,24 @@ flowchart TB
 - **Account Lockout Protection (Abuse Only):** Temporary per-(email, IP) exponential backoff after consecutive failed logins (e.g., 5 failures → progressive cooldown; **never** permanently locking accounts or restricting legitimate generation activity).
 
 ### 2.3 JWT Access & Refresh Token Lifecycle **[Confirmed Architecture Direction (`ADR-018`) / Recommended TTLs]**
-- **Stateless Access Tokens (`JWT`):**
+- **Stateless Access Tokens (`JWT`) + Hybrid Immediate Revocation Guard:**
   - Signed with asymmetric **EdDSA (`Ed25519`)** or **`RS256`** (`Recommended — Pending Validation`) so future microservices or edge validators can verify signatures using public JWKS keys without sharing symmetric secrets.
   - **Recommended TTL:** `15 minutes`.
   - **Minimum Claims:** `sub` (`user_id` UUID), `role` (`user` | `admin`), `jti` (UUID), `iat`, `exp`, `iss` (`fitmirror-api`), `aud` (`fitmirror-clients`). Never embed PII (`email`, profile photos) in unencrypted JWT payloads.
-- **Opaque Rotating Refresh Tokens (`refresh_tokens` table):**
-  - Cryptographically random 256-bit secret generated via `secrets.token_urlsafe(32)`, stored **only as a SHA-256 hash** (`token_hash`) in PostgreSQL `refresh_tokens`.
-  - **Recommended TTL:** `30 days` (idle/sliding expiry configurable).
-  - **Rotation & Reuse Detection:** Every `POST /api/v1/auth/refresh` atomically marks the presented refresh token as `used_at = NOW()` / `replaced_by_token_id` and issues a fresh pair. If an already-rotated token (`revoked_at IS NOT NULL` or `used_at IS NOT NULL`) is replayed, the entire `token_family_id` is immediately revoked (`401 AUTH_TOKEN_REUSE_DETECTED`), forcing re-authentication.
-  - **Transport:** Web client may store access token in memory + refresh token in `HttpOnly; Secure; SameSite=Lax` cookie **or** explicit JSON bearer/refresh pair for native iOS/Android clients (`ADR-018`); CSRF double-submit or `Origin`/`Authorization` header enforcement protects cookie flows.
+  - **Consistent Revocation & Account-Status Enforcement (`users.tokens_valid_after` + Redis Guard + PostgreSQL Fallback):** Pure cryptographic JWT signature checks cannot revoke already-issued tokens before `exp`. FitMirror therefore pairs Ed25519 JWT verification with a mandatory server-side revocation check (`account_status == 'active'`, `deleted_at IS NULL`, `jwt.iat >= user.tokens_valid_after`, and `jti` not in Redis `revoked_jti`) served from Redis (`auth_guard:{user_id}`, 15-min TTL) with **automatic fallback to PostgreSQL (`users` PK lookup)** whenever a cache miss or Redis outage occurs:
+    - **Normal Single-Device Logout (`all_sessions = false`):** Marks that session's `refresh_token` row `revoked_at = NOW()` in PostgreSQL and caches `revoked_jti:{jti}` in Redis (`TTL = remaining JWT lifetime <= 15 min`), while the client discards its in-memory access token. *Honest Redis-outage limitation:* During a Redis outage, individual-session `revoked_jti` lookup is unavailable; that specific single-device access token remains valid until `exp` (`<= 15 min`), though its `refresh_token` is permanently dead in PostgreSQL.
+    - **Logout All Sessions (`all_sessions = true`):** Revokes all active `refresh_tokens` (`revoked_at = NOW()`), sets `users.tokens_valid_after = NOW()` in PostgreSQL, and updates Redis `auth_guard:{user_id}`. Enforces immediate revocation of **all** existing access tokens across all devices **even during a Redis outage** (via PostgreSQL fallback).
+    - **Refresh-Token Replay (`AUTH_TOKEN_REUSE_DETECTED`):** Revokes the entire `token_family_id`, bumps `users.tokens_valid_after = NOW()`, and updates `auth_guard:{user_id}` so stolen access and refresh tokens stop working immediately.
+    - **Account Suspension (`account_status = 'suspended'`) & Account Deletion (`deleted_at IS NOT NULL` / `pending_deletion`):** Sets `users.tokens_valid_after = NOW()`, revokes all `refresh_tokens`, and updates Redis `auth_guard:{user_id}`. Both active Redis and PostgreSQL outage fallback immediately reject every authenticated request (`401`/`403`)—deleted accounts never retain valid access across the 15-minute JWT window.
+- **Opaque Rotating Refresh Tokens (`refresh_tokens` table — Option B Without Self-FK):**
+  - Cryptographically random 256-bit secret generated via `secrets.token_urlsafe(32)`, stored **only as a SHA-256 hash** (`token_hash`) in PostgreSQL `refresh_tokens` with columns `(id, user_id, token_family_id, token_hash, expires_at, used_at, revoked_at, created_at)` — deliberately omitting `replaced_by_token_id` to avoid circular FK dependencies while preserving identical replay safety.
+  - **Recommended TTL:** `30 days` (sliding expiry configurable).
+  - **Atomic Rotation & Replay Detection:** `POST /api/v1/auth/refresh` runs inside an ACID transaction using `SELECT ... FROM refresh_tokens WHERE token_hash = :hash FOR UPDATE`:
+    1. Missing row or `expires_at <= NOW()` → `401 AUTH_TOKEN_INVALID_OR_EXPIRED`.
+    2. `used_at IS NOT NULL OR revoked_at IS NOT NULL` → **Replay detected!** Atomically marks `revoked_at = COALESCE(revoked_at, NOW())` across all rows sharing `token_family_id`, bumps `users.tokens_valid_after = NOW()`, logs `auth.token.reuse_revoked` to `audit_logs`, and returns `401 AUTH_TOKEN_REUSE_DETECTED`.
+    3. Unused active token → sets `used_at = NOW()` on the presented row and inserts a fresh `refresh_tokens` row sharing the same `token_family_id`.
+  - **Concurrent Refresh Requests:** Frontend/mobile API clients MUST use an in-memory **single-flight refresh lock** so parallel `401` responses share one refresh call; if two concurrent requests hit the server anyway with the same token, `FOR UPDATE` serializes them so the second observes `used_at IS NOT NULL` and triggers defensive family revocation (`401`), forcing clean re-login.
+  - **Transport:** Web client stores access token in memory + refresh token in `HttpOnly; Secure; SameSite=Lax` cookie **or** explicit JSON bearer/refresh pair for native iOS/Android clients (`ADR-018`); CSRF `Origin`/double-submit checks protect cookie flows.
 
 ### 2.4 Role-Based Access Control (RBAC) & User-Level Isolation **[Confirmed]**
 - **Roles (`PROJECT_MASTER_SPEC.md §3`):**
@@ -63,14 +72,19 @@ flowchart TB
 No user-uploaded file may ever reach AI inference workers, database preview URLs, or other users' browsers without passing through a **quarantine-then-sanitize** workflow.
 
 ### 3.1 Direct-to-S3 Quarantine Upload Flow **[Recommended — Pending Validation]**
-1. Client calls `POST /api/v1/profiles/{id}/photo/upload-url` (or `/garments/upload-url`) declaring `content_type` (`image/jpeg`, `image/png`, `image/webp`) and `byte_size`.
-2. API validates file metadata constraints and issues a **5-minute single-object pre-signed S3 `PUT`** constrained to:
-   - Staging prefix: `staging/{user_id}/{upload_id}`
-   - Exact `Content-Type` header condition
-   - `Content-Length` policy range (`1 KB` – `15 MB`) **[Recommended]**
-   - `x-amz-server-side-encryption` required.
-3. Client uploads bytes directly to S3 staging (avoiding buffering multi-megabyte binary payloads through FastAPI workers).
-4. Client calls `POST .../confirm`, which dispatches an isolated CPU/light-GPU **Sanitization & Validation Worker** (`Taskiq`).
+Client-declared `content_type` or `byte_size` values are **never trusted** on their own. FitMirror enforces object size, ownership, and file integrity across four mandatory checkpoints:
+1. **Ticket Binding & Signed `PUT`:** Client calls `POST /api/v1/profiles/{id}/photo/upload-url` (or `/garments/upload-url`) declaring preliminary `content_type` (`image/jpeg`, `image/png`, `image/webp`), `byte_size` (`1,024 .. 15,728,640` bytes / `15 MB` max), and optional `sha256_base64`. API records `pending_upload_id = upload_id` (and 5-min ticket expiry) on the owning `person_profile`/`garment` row and mints a **5-minute single-object pre-signed S3 `PUT`** whose SigV4 signature **cryptographically binds**:
+   - Exact staging key: `staging/{user_id}/{upload_id}`
+   - Exact `Content-Type` (`image/jpeg` | `image/png` | `image/webp`)
+   - Exact **`Content-Length`** (`byte_size`) inside signed headers (S3 rejects any payload whose actual byte length differs from the signed `Content-Length` with `403 SignatureDoesNotMatch`, preventing oversized uploads from landing under that URL; *Note: S3 pre-signed `POST` policies would alternatively enforce `content-length-range`, whereas SigV4-signed `Content-Length` on `PUT` provides simpler web/mobile binary streaming compatibility*)
+   - Optional `x-amz-checksum-sha256` & required `x-amz-server-side-encryption`.
+2. **Direct Binary Transfer:** Client uploads bytes directly to S3 staging (avoiding buffering multi-megabyte binary payloads through FastAPI workers).
+3. **Mandatory Server-Side `S3 HeadObject` Verification (`/confirm`):** Before enqueueing any Taskiq worker, `POST .../confirm` synchronously verifies:
+   - `upload_id` matches the caller-owned resource's unexpired `pending_upload_id` (preventing cross-user or stale upload replay),
+   - `S3 HeadObject` succeeds on `staging/{user_id}/{upload_id}`,
+   - Actual **`HeadObject.ContentLength`** falls strictly within `1,024 .. 15,728,640` bytes (`<= 15 MB`),
+   - Actual `HeadObject.ContentType` / `ChecksumSHA256` (if expected) matches, clearing `pending_upload_id` atomically before dispatching `Taskiq`.
+4. **Sandboxed Worker Verification:** The isolated validation container enforces a bounded read (`<= 15 MB`), ignores HTTP MIME headers, checks binary magic bytes, and full-decodes/re-encodes pixels (`§3.2`).
 
 ### 3.2 Binary Sanitization Controls **[Confirmed Direction / Deterministic Implementation]**
 Inside an unprivileged container (no host filesystem access, strict memory/CPU cgroups, non-root UID):
@@ -101,8 +115,11 @@ Inside an unprivileged container (no host filesystem access, strict memory/CPU c
   - `garments/{user_id}/{garment_id}/clean.webp` — Sanitized extracted garment image + segmentation mask.
   - `previews/unsaved/{user_id}/{job_id}.webp` — Generated try-on outputs (**7-day S3 lifecycle auto-expiration** aligned with `expires_at`).
   - `saved/{user_id}/{outfit_id}/{asset_id}.webp` — Physically copied (`CopyObject`) from `previews/unsaved/` when user clicks **Save Outfit** (prevents accidental 7-day deletion of saved outfits per `ADR-014`).
-- **Short-Lived Signed URLs `[Confirmed Policy / Recommended 5–15 min TTL]`:**
-  - Never expose permanent or static public URLs. API endpoints mint short-lived S3 pre-signed `GET` URLs (`5–15 min` TTL, configurable) with `ResponseCacheControl: "private, no-store, max-age=0"` and `X-Content-Type-Options: nosniff` headers.
+- **Short-Lived Signed URLs & Honest Exposure Window `[Confirmed Policy / Recommended 5–15 min TTL]`:**
+  - Never expose permanent or static public URLs. API endpoints enforce strict `user_id == current_user.id AND deleted_at IS NULL` authorization before minting **every** pre-signed S3 `GET` URL (`ResponseCacheControl: "private, no-store, max-age=0"`, `X-Content-Type-Options: nosniff`).
+  - **Tiered Recommended TTLs:** `5 minutes` for high-sensitivity personal portrait originals & `person_representations`; `10–15 minutes` (configurable) for generated try-on previews and saved outfits.
+  - **Revocation Reality (No Claim of Instant S3 URL Invalidation):** Setting `deleted_at = NOW()` at `T=0` immediately stops the API from minting **any new** signed URLs. However, an **already-issued** AWS SigV4 pre-signed S3 URL remains cryptographically usable directly against S3 until the **earlier** of: (1) its short expiration (`<= 5–15 min`), OR (2) the async deletion worker completing physical `S3 DeleteObject` (typically seconds–minutes after `T=0`, strictly `<= 72h` SLA). Database soft-deletion alone does not instantly invalidate previously distributed pre-signed S3 URLs.
+  - **V1 Proxy Trade-Off:** Proxying raw image streams through FastAPI/EC2 would double egress latency and memory overhead on mobile galleries, so V1 keeps direct S3 pre-signed `GET` with minimal `5–15 min` TTLs plus immediate async `DeleteObject` dispatch. If post-testing legal review (`LQ-002`) mandates zero post-deletion TTL window for portrait originals, an authenticated streaming API proxy (`/profiles/{id}/photo/stream`) or CloudFront signed-cookie key rotation can be enabled selectively for portrait originals without touching S3 bucket privacy.
 
 ### 4.2 Conservative IP-Based Rate Limiting & API Abuse Protection (`PQ-006`, `ADR-003`)
 - **Confirmed Policy:** Abuse protection uses conservative Redis sliding-window rate limits to stop automated signup/upload/job flooding **without** penalizing legitimate users behind Indian CG-NAT/shared carrier IPs and **without** imposing daily/monthly/total generation quotas.
@@ -153,8 +170,8 @@ Users can paste URLs from Amazon.in, Flipkart, Myntra, or other stores (`FR-GARM
 When a user triggers `DELETE /api/v1/profiles/{id}`, `DELETE /api/v1/outfits/{id}`, or `DELETE /api/v1/users/me`:
 1. **T = 0 (Synchronous API Transaction):**
    - Set `deleted_at = NOW()` on target entity (and child records) inside PostgreSQL and insert a row into `deletion_requests` (`status = 'pending'`, `sla_deadline_at = NOW() + INTERVAL '72 hours'`).
-   - If account deletion: revoke all `refresh_tokens` immediately and add user's `active_access_jti` / user invalidation timestamp to Redis short-TTL revocation list (`15 min` = max JWT TTL) so existing access tokens fail immediately.
-   - All APIs and signed-URL endpoints immediately stop returning/signing deleted objects (`404`).
+   - If account deletion: revoke all `refresh_tokens`, set `users.account_status = 'pending_deletion'` and `users.tokens_valid_after = NOW()`, and update Redis `auth_guard:{user_id}` (`15 min` = max JWT TTL) so existing access tokens fail immediately (backed by PostgreSQL fallback if Redis is down per `§2.3`).
+   - All APIs immediately reject requests referencing deleted resources (`404`) and stop minting **new** signed URLs; immediately dispatch high-priority `Taskiq` S3 purge (recognizing any already-minted S3 URL remains bounded by its `5–15 min` TTL or S3 deletion completion per `§4.1`).
 2. **T < 1–72 Hours (Async Reconciliation Worker via `Taskiq` + Hourly Safety Sweep):**
    - **Layer 1 (Primary S3):** Batch `DeleteObjects` all S3 keys under originals, `repr/`, unsaved previews, saved outfit copies, and user-uploaded custom garments.
    - **Layer 2 (S3 Versioning & Multipart):** Portrait/preview buckets disable S3 versioning (or apply a mandatory `1-day` noncurrent-version + incomplete-multipart expiration rule) so stale bytes cannot hide as noncurrent versions.
@@ -176,7 +193,7 @@ When a user triggers `DELETE /api/v1/profiles/{id}`, `DELETE /api/v1/outfits/{id
 | Threat Scenario | Attack Vector | Mitigation Controls |
 | :--- | :--- | :--- |
 | **IDOR / Cross-User Photo Theft** | Attacker modifies `profile_id` or `result_id` UUID on `GET` endpoints. | Strict `WHERE user_id = current_user.id` query scoping (`FR-AUTH-006`), opaque UUIDv4/v7 IDs, `404` uniform response. |
-| **Signed URL Leakage / Hotlinking** | Shared browser history or proxy cache exposes S3 image URL. | `5–15 min` TTL, `Cache-Control: private, no-store`, TLS-only, IP/Referer awareness in monitoring, immediate `deleted_at` access block. |
+| **Signed URL Leakage / Hotlinking** | Shared browser history or already-minted S3 URL accessed after delete. | `5 min` (portraits) / `15 min` (previews) TTL, `Cache-Control: private, no-store`, TLS-only, `deleted_at` blocks new mints + immediate async S3 `DeleteObject` shrinks residual window (`§4.1`). |
 | **Polyglot / Malicious Image / Zip Bomb** | Crafted 100 MP PNG or JPEG+PHP/script payload crashes worker or exploits parser. | Pre-signed S3 `PUT` size cap, sandboxed container, magic-byte verify, `MAX_IMAGE_PIXELS` bomb guard, full pixel decode + clean re-encode stripping metadata. |
 | **SSRF via E-Commerce URL Import** | User submits `http://169.254.169.254/latest/meta-data` or internal VPC IP to `/garments/import-url`. | `https`-only, DNS resolution check rejecting private/link-local/loopback ranges, IP-pinned connect, no auto-redirects, `IMDSv2` required on instances (`ADR-005`). |
 | **NCII / Deepfake / Minor Abuse** | User uploads non-consensual explicit photo or minor portrait (`<18`). | 18+ attestation (`ADR-007`), self-portrait testing policy, pre- & post-generation NSFW detection (`Apache-2.0`), instant staging purge + account suspension hooks (`ADR-016`). |
