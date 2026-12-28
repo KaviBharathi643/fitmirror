@@ -71,7 +71,7 @@ Future commercial roles and controls (such as Free/Pro/Credit-Pack shopper tiers
 | :--- | :--- | :--- |
 | **FR-AUTH-001** | Support open email and password registration and login during initial V1 without OTP, email verification, Google OAuth, Magic Links, mandatory invite codes, or arbitrary account caps. | Confirmed (`ADR-003`) |
 | **FR-AUTH-002** | **Superseded / Removed (`ADR-003` Amendment):** Prior 5-active-account cap and `REGISTRATION_CLOSED` limit removed completely; do not enforce any maximum account cap in V1. | Superseded (`ADR-003`) |
-| **FR-AUTH-003** | **Superseded / Removed (`ADR-003` Amendment):** Registration remains open for valid requests (subject only to anti-abuse rate limiting and 18+ attestation). | Superseded (`ADR-003`) |
+| **FR-AUTH-003** | Registration remains open for all valid requests without any account cap or slot restriction (subject only to conservative anti-abuse rate limiting and 18+ attestation). | Confirmed (`ADR-003`) |
 | **FR-AUTH-004** | Apply conservative IP-based rate limiting on `/api/v1/auth/register` to throttle automated bursts without permanently blocking legitimate users sharing network IPs. | Confirmed (`ADR-003`, `PQ-006`) |
 | **FR-AUTH-005** | Require explicit 18+ age attestation during V1 registration. | Confirmed (`ADR-007`) |
 | **FR-AUTH-006** | Enforce strict user-level data isolation (`user_id` ownership verification) across all APIs, database queries, and signed-URL issuance. | Confirmed (`ADR-003`, `ADR-016`) |
