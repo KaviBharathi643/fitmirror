@@ -55,7 +55,8 @@ erDiagram
 | :--- | :--- | :--- |
 | **`users`** | Canonical user account entity (`id`, `display_name`, `role`, `is_adult_confirmed`, `account_status`, `token_version`, `tokens_valid_after`, `deleted_at`). No account-cap or quota columns. | Root tenant (`id = user_id`) |
 | **`user_identities`** | Decouples auth credentials (`provider = 'password'`, normalized `email`, `password_hash`) from `users` so future post-testing OAuth/OTP (`ADR-003`, `ADR-017`) adds rows without schema rewrites. | `user_id` FK |
-| **`refresh_tokens`** | Tracks hashed opaque rotating refresh tokens (`token_hash`, `token_family_id`, `used_at`, `revoked_at`) using Option B (no self-FK) for family revocation on replay and logout across web/mobile devices (`ADR-018`). | `user_id` FK |
+| **`refresh_tokens`** | Tracks hashed opaque rotating refresh tokens (`token_hash`, `token_family_id`, `issued_token_version`, `used_at`, `revoked_at`) using Option B (no self-FK) for family revocation and race-safe `logout-all` across web/mobile devices (`ADR-018`). | `user_id` FK |
+| **`revoked_access_tokens`** | Authoritative PostgreSQL store of individually logged-out (`all_sessions=false`) access-token JTIs (`jti` PK, `user_id`, `expires_at <= 15m`) preventing Redis failover/restart loss from silently re-authorizing logged-out JWTs (`SECURITY_AND_PRIVACY.md §2.3`). | `user_id` FK |
 | **`user_preferences`** | Persists non-secret profile/app settings migrating Phase 1 LocalStorage (`location`, `preferred_categories`, `preferred_styles`, `theme`, `image_privacy_mode`, `show_ai_badges`). | `user_id` PK/FK |
 | **`person_profiles`** | Stores built-in sample models (`user_id IS NULL, is_sample_model = true`) and user-owned self-portrait profiles (`upper_body` or `full_body`), validation state, `pending_upload_id` ticket binding, and optional KMS DEK reference (`TQ-013`). | `user_id` nullable (`NULL` = shared system sample) |
 | **`person_representations`** | Versioned reusable preprocessing outputs (`canonical_s3_key`, `pose_keypoints_s3_key`, `silhouette_mask_s3_key`, `face_mask_s3_key`, `repr_version`)—pre-seeded for sample models—preventing drift and redundant GPU preprocessing (`ADR-004`). | Inherited via `profile_id` |
@@ -86,8 +87,8 @@ erDiagram
 | `is_adult_confirmed` | `BOOLEAN` | `NOT NULL, CHECK (is_adult_confirmed = TRUE)` | 18+ gate (`ADR-007`). |
 | `adult_confirmed_at` | `TIMESTAMPTZ` | `NOT NULL` | Timestamp of attestation. |
 | `account_status` | `VARCHAR(24)` | `NOT NULL, DEFAULT 'active', CHECK (account_status IN ('active', 'suspended', 'pending_deletion'))` | Suspended only for policy/NSFW abuse (`ADR-016`). |
-| `token_version` | `INTEGER` | `NOT NULL, DEFAULT 1` | Monotonically incremented (`token_version + 1`) on `logout all`, refresh replay, suspension, or account deletion—eliminating same-second timestamp collision and stale-positive cache risks. |
-| `tokens_valid_after` | `TIMESTAMPTZ` | `NOT NULL, DEFAULT clock_timestamp()` | Secondary microsecond revocation boundary paired with `token_version`. |
+| `token_version` | `INTEGER` | `NOT NULL, DEFAULT 1` | Sole monotonic revocation-ordering mechanism incremented (`token_version + 1`) on `logout all`, refresh replay, suspension, or account deletion—eliminating clock-skew and same-second collision risks. |
+| `tokens_valid_after` | `TIMESTAMPTZ` | `NOT NULL, DEFAULT clock_timestamp()` | Audit timestamp of the last global revocation (informational only; enforcement uses `token_version`). |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL, DEFAULT NOW()` | |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL, DEFAULT NOW()` | |
 | `deleted_at` | `TIMESTAMPTZ` | `NULL` | Non-null blocks all API/signed URL access (`T=0`). |
@@ -111,10 +112,19 @@ erDiagram
 | `user_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | |
 | `token_family_id` | `UUID` | `NOT NULL` | Shared across all rotated descendants of one login session. |
 | `token_hash` | `CHAR(64)` | `NOT NULL, UNIQUE` | SHA-256 hex digest of opaque 256-bit secret. |
+| `issued_token_version` | `INTEGER` | `NOT NULL` | Snapshots `users.token_version` at issuance (`FOR SHARE` on `users`) so concurrent `login` vs `logout-all` can never leave an unrevoked refresh token usable (`issued_token_version == user.token_version` required on `/refresh`). |
 | `user_agent` | `VARCHAR(255)` | `NULL` | Device context for session management. |
 | `expires_at` | `TIMESTAMPTZ` | `NOT NULL` | Recommended 30d. |
 | `used_at` | `TIMESTAMPTZ` | `NULL` | Set atomically under `FOR UPDATE` on rotation (`replaced_by_token_id` intentionally omitted). |
 | `revoked_at` | `TIMESTAMPTZ` | `NULL` | Set on single-session logout or across entire `token_family_id` on reuse detection / user logout-all. |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL, DEFAULT NOW()` | |
+
+#### `revoked_access_tokens` *(Authoritative Single-Session JWT JTI Blacklist)*
+| Column | PostgreSQL Type | Constraints / Default | Notes |
+| :--- | :--- | :--- | :--- |
+| `jti` | `UUID` | `PK` | JWT ID claim logged out via `all_sessions = false`. |
+| `user_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | Cleans up immediately on account cascade purge. |
+| `expires_at` | `TIMESTAMPTZ` | `NOT NULL` | Equal to original JWT `exp` (`<= 15m`); swept hourly once expired. |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL, DEFAULT NOW()` | |
 
 #### `user_preferences`
@@ -148,7 +158,8 @@ erDiagram
 | `height_px` | `INTEGER` | `NULL` | |
 | `validation_status` | `VARCHAR(24)` | `NOT NULL, DEFAULT 'pending_upload', CHECK (validation_status IN ('pending_upload', 'validating', 'ready', 'rejected', 'failed'))` | Tracks async upload validation gate. |
 | `pending_upload_id` | `UUID` | `NULL` | Binds S3 `staging/{user_id}/{upload_id}` ticket to this profile until `/confirm` verifies `HeadObject`. |
-| `pending_upload_expires_at` | `TIMESTAMPTZ` | `NULL` | 5-min upload window; cleared after `/confirm`. |
+| `pending_upload_sha256` | `VARCHAR(64)` | `NULL` | Optional client-supplied base64 SHA-256 digest checked via S3 `x-amz-checksum-sha256` & `HeadObject` on `/confirm`. |
+| `pending_upload_expires_at` | `TIMESTAMPTZ` | `NULL` | 5-min upload window; cleared alongside `pending_upload_id`/`pending_upload_sha256` after `/confirm`. |
 | `rejection_code` | `VARCHAR(64)` | `NULL` | Actionable code (e.g., `POSE_ARMS_CROSSED`, `MIRROR_PHONE_OCCLUSION`). |
 | `rejection_message` | `TEXT` | `NULL` | User-friendly guidance. |
 | `kms_key_context_id` | `VARCHAR(128)` | `NULL` | Optional envelope DEK identifier (`TQ-013`). |
@@ -190,7 +201,8 @@ erDiagram
 | `is_tryon_supported` | `BOOLEAN` | `NOT NULL, DEFAULT FALSE` | `TRUE` **only** when `subcategory IN ('Formal Shirts', 'Casual Shirts', 'T-Shirts', 'Polo Shirts', 'Sweatshirts')` (`ADR-008`). |
 | `extraction_status` | `VARCHAR(28)` | `NOT NULL, DEFAULT 'pending_upload', CHECK (extraction_status IN ('pending_upload', 'processing', 'needs_confirmation', 'ready', 'rejected'))` | Lifecycle state. |
 | `pending_upload_id` | `UUID` | `NULL` | Server-bound upload ticket validated by `S3 HeadObject` on `/confirm-upload`. |
-| `pending_upload_expires_at` | `TIMESTAMPTZ` | `NULL` | 5-min upload window; cleared after `/confirm-upload`. |
+| `pending_upload_sha256` | `VARCHAR(64)` | `NULL` | Optional client-supplied base64 SHA-256 digest bound to `x-amz-checksum-sha256` and verified via `HeadObject` on `/confirm-upload`. |
+| `pending_upload_expires_at` | `TIMESTAMPTZ` | `NULL` | 5-min upload window; cleared alongside upload ticket fields after `/confirm-upload`. |
 | `user_confirmed_at` | `TIMESTAMPTZ` | `NULL` | User confirmed predicted attributes & crop (`ADR-008`). |
 | `color` | `VARCHAR(64)` | `NULL` | |
 | `color_hex` | `CHAR(7)` | `NULL` | e.g., `#FFFFFF`. |
@@ -239,7 +251,7 @@ erDiagram
 | `id` | `UUID` | `PK, DEFAULT gen_random_uuid()` | Public job handle returned by `POST /api/v1/tryon/jobs`. |
 | `user_id` | `UUID` | `NOT NULL, FK -> users(id) ON DELETE CASCADE` | Strictly scoped to owner. |
 | `person_profile_id` | `UUID` | `NOT NULL, FK -> person_profiles(id) ON DELETE CASCADE` | |
-| `person_repr_id` | `UUID` | `NOT NULL, FK -> person_representations(id) ON DELETE CASCADE` | Guarantees exact `person_repr` used (`ADR-002`). |
+| `person_repr_id` | `UUID` | `NOT NULL; composite FK (person_repr_id, person_profile_id) -> person_representations(id, person_profile_id) ON DELETE CASCADE` | Enforces exact `person_repr` ownership under selected profile (`fk_jobs_repr_profile` in `§6` DDL, `ADR-002`). |
 | `garment_id` | `UUID` | `NOT NULL, FK -> garments(id) ON DELETE CASCADE` | Target V1 `upper_body` garment. |
 | `idempotency_key` | `VARCHAR(128)` | `NULL` | Client `Idempotency-Key` header (`ADR-018`). |
 | `force_regenerate` | `BOOLEAN` | `NOT NULL, DEFAULT FALSE` | Cache-bypass flag for manual **Regenerate** (`ADR-011`). |
@@ -291,21 +303,6 @@ erDiagram
 - **`outfits`:** `id UUID PK`, `user_id UUID NOT NULL FK -> users(id) ON DELETE CASCADE`, `name VARCHAR(120) NOT NULL`, `person_profile_id UUID NOT NULL FK -> person_profiles(id) ON DELETE CASCADE` (trigger-enforced same-user or `is_sample_model`), `source_result_id UUID NULL` (`FK (source_result_id, user_id) -> tryon_results(id, user_id) ON DELETE SET NULL (source_result_id)` guaranteeing same-user result reference), `saved_image_s3_key TEXT NOT NULL` (`saved/{user_id}/{outfit_id}/render.webp`), `customization_json JSONB NOT NULL DEFAULT '{}'`, `notes TEXT NULL`, `created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `deleted_at TIMESTAMPTZ NULL`. Unique `(id, user_id)` supports composite FKs.
 - **`outfit_items`:** `outfit_id UUID NOT NULL`, `user_id UUID NOT NULL` (`FK (outfit_id, user_id) -> outfits(id, user_id) ON DELETE CASCADE`), `slot VARCHAR(20) CHECK (slot IN ('upper_body', 'lower_body', 'outerwear'))`, `garment_id UUID NULL FK -> garments(id) ON DELETE SET NULL` (trigger-enforced same `user_id` or `is_system_catalog = TRUE`), `item_snapshot_json JSONB NOT NULL DEFAULT '{}'`. PK `(outfit_id, slot)`.
 
-### 4.6 Complete Cross-Tenant Foreign-Key Enforcement Matrix
-Every FK in the schema enforces tenant isolation via one of three mechanisms:
-1. **Direct User-Owned FK:** `user_identities`, `refresh_tokens`, `user_preferences`, `consent_records`, `deletion_requests`, plus inherited 1:N child tables (`person_representations -> person_profiles`, `garment_assets -> garments`) where parent ownership is immutable and checked by repositories.
-2. **Strict Composite Ownership FK:**
-   - `tryon_jobs(person_repr_id, person_profile_id) -> person_representations(id, person_profile_id)`
-   - `tryon_jobs(cached_result_id, user_id) -> tryon_results(id, user_id)` (`ON DELETE SET NULL (cached_result_id)`)
-   - `tryon_results(job_id, user_id, person_profile_id, garment_id) -> tryon_jobs(id, user_id, person_profile_id, garment_id)`
-   - `generation_cache(result_id, user_id) -> tryon_results(id, user_id)`
-   - `outfits(source_result_id, user_id) -> tryon_results(id, user_id)` (`ON DELETE SET NULL (source_result_id)`)
-   - `outfit_items(outfit_id, user_id) -> outfits(id, user_id)`
-3. **Trigger-Enforced Nullable-Owner Shared/User Guard (`fn_guard_cross_tenant_refs()`):**
-   - `tryon_jobs.person_profile_id`, `outfits.person_profile_id` → owner must match `user_id` OR `is_sample_model = TRUE`.
-   - `tryon_jobs.garment_id`, `wardrobe_items.garment_id`, `outfit_items.garment_id` → if non-null, owner must match `user_id` OR `is_system_catalog = TRUE`.
-   - `tryon_jobs.cached_result_id` → additional consistency check verifying cached result's `person_profile_id` & `garment_id` match parent job.
-
 ---
 
 ### 4.5 Privacy Consent, Deletion & Non-PII Audit
@@ -351,11 +348,29 @@ Every FK in the schema enforces tenant isolation via one of three mechanisms:
 
 ---
 
+### 4.6 Complete Cross-Tenant Foreign-Key Enforcement Matrix
+Every FK in the schema enforces tenant isolation via one of three mechanisms:
+1. **Direct User-Owned FK:** `user_identities`, `refresh_tokens`, `revoked_access_tokens`, `user_preferences`, `consent_records`, `deletion_requests`, plus inherited 1:N child tables (`person_representations -> person_profiles`, `garment_assets -> garments`) where parent ownership is immutable and checked by repositories.
+2. **Strict Composite Ownership FK:**
+   - `tryon_jobs(person_repr_id, person_profile_id) -> person_representations(id, person_profile_id)`
+   - `tryon_jobs(cached_result_id, user_id) -> tryon_results(id, user_id)` (`ON DELETE SET NULL (cached_result_id)`)
+   - `tryon_results(job_id, user_id, person_profile_id, garment_id) -> tryon_jobs(id, user_id, person_profile_id, garment_id)`
+   - `generation_cache(result_id, user_id) -> tryon_results(id, user_id)`
+   - `outfits(source_result_id, user_id) -> tryon_results(id, user_id)` (`ON DELETE SET NULL (source_result_id)`)
+   - `outfit_items(outfit_id, user_id) -> outfits(id, user_id)`
+3. **Trigger-Enforced Nullable-Owner Shared/User Guard (`fn_guard_cross_tenant_refs()`):**
+   - `tryon_jobs.person_profile_id`, `outfits.person_profile_id` → owner must match `user_id` OR `is_sample_model = TRUE`.
+   - `tryon_jobs.garment_id`, `wardrobe_items.garment_id`, `outfit_items.garment_id` → if non-null, owner must match `user_id` OR `is_system_catalog = TRUE`.
+   - `tryon_jobs.cached_result_id` → additional consistency check verifying cached result's `person_profile_id` & `garment_id` match parent job.
+
+---
+
 ## 5. Indexing Strategy, Concurrency & Migrations
 
 ### 5.1 Critical Indexes & Partial Constraints
 - `idx_users_active`: `CREATE INDEX idx_users_active ON users (id) WHERE deleted_at IS NULL;`
 - `idx_refresh_family`: `CREATE INDEX idx_refresh_family ON refresh_tokens (token_family_id, user_id);`
+- `idx_revoked_jti_expiry`: `CREATE INDEX idx_revoked_jti_expiry ON revoked_access_tokens (expires_at);`
 - `uq_identities_provider_identifier`: `CREATE UNIQUE INDEX uq_identities_provider_identifier ON user_identities (provider, identifier);`
 - `idx_profiles_user_active`: `CREATE INDEX idx_profiles_user_active ON person_profiles (user_id, created_at DESC) WHERE deleted_at IS NULL;`
 - `uq_active_person_repr`: `CREATE UNIQUE INDEX uq_active_person_repr ON person_representations (person_profile_id) WHERE is_active = TRUE;`
@@ -367,7 +382,7 @@ Every FK in the schema enforces tenant isolation via one of three mechanisms:
 
 ### 5.2 Concurrency & Transaction Boundaries
 - **Concurrent Signups (`ADR-003`):** Completely unblocked—no advisory lock or table lock on user count; unique constraint on `user_identities(provider, identifier)` handles identical-email races cleanly (`409 AUTH_EMAIL_ALREADY_EXISTS`).
-- **Refresh Token Rotation & Replay (`Option B`):** Executed inside `BEGIN; SELECT ... FROM refresh_tokens WHERE token_hash = :hash FOR UPDATE; ... COMMIT;` so concurrent refreshes serialize cleanly. Client apps use a single-flight lock; any duplicate arrival observes `used_at IS NOT NULL`, revokes the whole `token_family_id`, and atomically increments `users.token_version = token_version + 1, tokens_valid_after = clock_timestamp()`.
+- **Concurrent Login vs. Logout-All Race & Refresh Token Rotation (`Option B`):** Login/refresh acquire `FOR SHARE` on `users` when minting `refresh_tokens (issued_token_version = user.token_version)`, serializing cleanly with `logout-all`'s exclusive `UPDATE users`. Rotation runs inside `BEGIN; SELECT ... FROM refresh_tokens WHERE token_hash = :hash FOR UPDATE; ... COMMIT;`, rejecting any row where `issued_token_version != user.token_version`. Client apps use a single-flight lock; any duplicate arrival observes `used_at IS NOT NULL`, revokes the whole `token_family_id`, and atomically increments `users.token_version = token_version + 1, tokens_valid_after = clock_timestamp()`.
 - **Cache-Hit & Cache-Miss Job Lifecycle (`ADR-011`, `ADR-012`):** Every accepted `POST /api/v1/tryon/jobs` request creates an auditable `tryon_jobs` record (unless replaying an identical `Idempotency-Key`, which returns the existing `tryon_jobs` row via `INSERT ... ON CONFLICT (user_id, idempotency_key)` + payload comparison):
   - **Cache Hit (`force_regenerate = FALSE`):** Inserts `tryon_jobs (status='succeeded', cache_hit=TRUE, cached_result_id=hit.result_id, completed_at=NOW())` and increments `generation_cache.hit_count` atomically inside one DB transaction without touching Taskiq.
   - **Cache Miss or `force_regenerate = TRUE`:** Inserts `tryon_jobs (status='queued', cache_hit=FALSE)` and commits **before** calling `JobDispatcher.enqueue_tryon_job(job.id)` so workers never read uncommitted rows. When two identical requests arrive concurrently before cache population, both execute cleanly under unlimited V1 generation rules (`FR-JOB-004`) and the completing job upserts `generation_cache`.
@@ -379,7 +394,7 @@ Every FK in the schema enforces tenant isolation via one of three mechanisms:
 
 ## 6. Complete Executable Initial Schema DDL (PostgreSQL 16)
 
-> **Validation Note:** The SQL below is dependency-ordered across all 17 core tables, composite tenant-ownership constraints, partial indexes, and cross-tenant invariant triggers so it executes cleanly in PostgreSQL 16 (`Alembic` initial migration).
+> **Validation Note:** The SQL below is dependency-ordered across all **18** core tables (`users` through `audit_logs`, including `revoked_access_tokens`), composite tenant-ownership constraints, partial indexes, and cross-tenant invariant triggers for PostgreSQL 16 (`Alembic` initial migration). **Note:** Live execution against a running PostgreSQL 16 instance has **not** yet been run in Phase 2 and remains the first `M1.1` CI verification gate.
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
@@ -417,10 +432,18 @@ CREATE TABLE refresh_tokens (
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     token_family_id UUID NOT NULL,
     token_hash CHAR(64) NOT NULL UNIQUE,
+    issued_token_version INTEGER NOT NULL,
     user_agent VARCHAR(255) NULL,
     expires_at TIMESTAMPTZ NOT NULL,
     used_at TIMESTAMPTZ NULL,
     revoked_at TIMESTAMPTZ NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE revoked_access_tokens (
+    jti UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at TIMESTAMPTZ NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -450,6 +473,7 @@ CREATE TABLE person_profiles (
     validation_status VARCHAR(24) NOT NULL DEFAULT 'pending_upload'
         CHECK (validation_status IN ('pending_upload', 'validating', 'ready', 'rejected', 'failed')),
     pending_upload_id UUID NULL,
+    pending_upload_sha256 VARCHAR(64) NULL,
     pending_upload_expires_at TIMESTAMPTZ NULL,
     rejection_code VARCHAR(64) NULL,
     rejection_message TEXT NULL,
@@ -495,6 +519,7 @@ CREATE TABLE garments (
     extraction_status VARCHAR(28) NOT NULL DEFAULT 'pending_upload'
         CHECK (extraction_status IN ('pending_upload', 'processing', 'needs_confirmation', 'ready', 'rejected')),
     pending_upload_id UUID NULL,
+    pending_upload_sha256 VARCHAR(64) NULL,
     pending_upload_expires_at TIMESTAMPTZ NULL,
     user_confirmed_at TIMESTAMPTZ NULL,
     color VARCHAR(64) NULL,
@@ -739,6 +764,7 @@ CREATE TRIGGER trg_wardrobe_tenant_guard
 -- 7. Key Partial & Unique Indexes
 CREATE INDEX idx_users_active ON users (id) WHERE deleted_at IS NULL;
 CREATE INDEX idx_refresh_family ON refresh_tokens (token_family_id, user_id);
+CREATE INDEX idx_revoked_jti_expiry ON revoked_access_tokens (expires_at);
 CREATE INDEX idx_profiles_user_active ON person_profiles (user_id, created_at DESC) WHERE deleted_at IS NULL;
 CREATE UNIQUE INDEX uq_active_person_repr ON person_representations (person_profile_id) WHERE is_active = TRUE;
 CREATE INDEX idx_garments_owner_active ON garments (owner_user_id, category, is_tryon_supported) WHERE deleted_at IS NULL;

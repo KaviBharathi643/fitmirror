@@ -111,7 +111,7 @@ Backend domain logic invokes an abstract `TryOnProvider` interface (`generate(pe
 3. **Provenance (`ADR-021`, `TQ-015`):** Embed **C2PA JUMBF + IPTC `DigitalSourceType`** *after* final WebP/JPEG encoding (`c2pa-python`, `Apache-2.0`/`MIT`). Do not resize/re-encode post-signing.
 
 ### 6.2 Deterministic Caching (`ADR-011`)
-- **Cache Key:** `SHA-256(person_repr_id, repr_version, garment_id, garment_version, customization_hash, provider_id, model_version, generation_settings_json)`.
+- **Cache Key:** `SHA-256(user_id, person_repr_id, repr_version, garment_id, garment_version, customization_hash, provider_id, model_version, generation_settings_json)`. Including `user_id` enforces strict per-tenant isolation even when built-in sample models share `person_repr_id` (`DATABASE_SCHEMA.md §4.4`).
 - Cache hits serve the existing S3 key directly (proposed `<1 s` API response target, zero inference cost) unless `force_regenerate = true` (manual **Regenerate**).
 
 ### 6.3 Proposed Failure Handling & Timeout Policy (`ADR-010`, `ADR-011`)

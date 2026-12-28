@@ -57,7 +57,7 @@ Collection endpoints support cursor pagination (`cursor`, `limit` default `20`, 
 ```
 
 ### 1.4 Signed URLs, Direct Upload Enforcement, Async Polling & Rate-Limiting Policy
-- **Direct Upload Enforcement (`SECURITY_AND_PRIVACY.md §3.1` — Unverified `M1.3` PoC Required):** Client requests `/upload-url` with `content_type`, `byte_size`, and optional `sha256_base64`. Server binds a 5-min `pending_upload_id` ticket to the resource and generates a pre-signed S3 `PUT` URL binding `Content-Type` + exact `Content-Length` *(subject to `M1.3` `boto3`/browser CORS PoC verification; falling back to `S3 Presigned POST` `content-length-range` if needed—not yet tested against live AWS S3)*. On `/confirm`, FastAPI synchronously verifies `pending_upload_id` ownership and `S3 HeadObject` (`1,024 .. 15,728,640` bytes) before dispatching the sanitization worker (which independently verifies magic bytes & pixel decode).
+- **Direct Upload Enforcement (`SECURITY_AND_PRIVACY.md §3.1` — Unverified `M1.3` PoC Required):** Client requests `/upload-url` with `content_type`, `byte_size`, and optional `sha256_base64` (persisted as `pending_upload_sha256` when supplied and bound to `x-amz-checksum-sha256`). Server binds a 5-min `pending_upload_id` ticket to the resource and generates a pre-signed S3 `PUT` URL binding `Content-Type` + exact `Content-Length` *(subject to `M1.3` `boto3`/browser CORS PoC verification; falling back to `S3 Presigned POST` `content-length-range` if needed—not yet tested against live AWS S3)*. On `/confirm`, FastAPI synchronously verifies `pending_upload_id` ownership, `S3 HeadObject` (`1,024 .. 15,728,640` bytes), and `ChecksumSHA256` against `pending_upload_sha256` before dispatching the sanitization worker.
 - **Signed Read URLs & Honest Exposure Window (`SECURITY_AND_PRIVACY.md §4.1`):** Responses return `{ "url": "...", "expires_at": "..." }` with `Cache-Control: private, no-store, max-age=0`. Recommended TTLs: **`5 min`** for personal portraits/representations and **`15 min`** for generated previews/saved outfits. Setting `deleted_at` at `T=0` immediately prevents issuing **new** signed URLs; any already-minted S3 URL remains valid up to its short TTL or earlier async S3 `DeleteObject`.
 - **Async Polling (`GET /tryon/jobs/{job_id}`):** Recommended adaptive poll schedule: `1.5 s` for first `15 s`, then `2.5 s` up to `90 s` timeout (`Server-Sent Events` / WebSockets deferred optional enhancement). Honor `Retry-After` if `503 QUEUE_BACKPRESSURE` or `429 RATE_LIMIT_EXCEEDED` is returned.
 - **Abuse-Only Rate Limiting (`PQ-006`, `NFR-AVAIL-001`):** Conservative IP throttling protects signup/login/auth against automated floods without blocking shared carrier NATs or testing accounts. Global queue backpressure thresholds remain **configurable** (`503 SERVICE_BUSY` + `Retry-After`) based on Phase 3 empirical worker benchmarks.
@@ -112,21 +112,21 @@ Collection endpoints support cursor pagination (`cursor`, `limit` default `20`, 
 
 ### 2.3 `POST /api/v1/auth/refresh`
 - **Auth:** Public (requires valid opaque `refresh_token` in body or `HttpOnly` cookie). Clients must wrap refresh calls in an in-memory single-flight lock (`SYSTEM_ARCHITECTURE.md §7`).
-- **Purpose:** Atomically rotate refresh token (`Option B`: `FOR UPDATE` marks `used_at = NOW()` and inserts successor sharing `token_family_id`, without self-FK). Replaying an already-used or revoked token atomically revokes the entire `token_family_id`, increments `users.token_version = token_version + 1` and sets `tokens_valid_after = clock_timestamp()`, immediately invalidating all active access tokens in PostgreSQL (zero positive-cache staleness per `SECURITY_AND_PRIVACY.md §2.3`).
+- **Purpose:** Atomically rotate refresh token (`Option B`: `FOR UPDATE` marks `used_at = NOW()` and inserts successor sharing `token_family_id` & `issued_token_version`, without self-FK). Replaying an already-used or revoked token atomically revokes the entire `token_family_id` and increments `users.token_version = token_version + 1` (sole monotonic ordering mechanism, avoiding app-vs-DB clock skew), immediately invalidating all active access tokens in PostgreSQL (`SECURITY_AND_PRIVACY.md §2.3`). Also verifies `rt.issued_token_version == user.token_version` so an in-flight `login` racing `logout-all` can never leave an orphan refresh token usable.
 - **Request Body:** `{ "refresh_token": "<opaque_secret>" }`
 - **Response (`200 OK`):** `{ "tokens": { "access_token": "...", "refresh_token": "...", "token_type": "bearer", "expires_in": 900 } }`
-- **Status Codes:** `200`, `401 AUTH_TOKEN_INVALID_OR_EXPIRED`, `401 AUTH_TOKEN_REUSE_DETECTED`, `403 ACCOUNT_SUSPENDED`, `503 SERVICE_UNAVAILABLE` (fail closed if DB unreachable).
+- **Status Codes:** `200`, `401 AUTH_TOKEN_INVALID_OR_EXPIRED`, `401 AUTH_TOKEN_REUSE_DETECTED`, `401 AUTH_TOKEN_REVOKED`, `403 ACCOUNT_SUSPENDED`, `503 SERVICE_UNAVAILABLE` (fail closed if DB unreachable).
 - **DB Entities:** `refresh_tokens`, `users`, `audit_logs`.
 
 ### 2.4 `POST /api/v1/auth/logout`
 - **Auth:** Bearer JWT (`current_user`).
 - **Purpose:**
-  - When `all_sessions = false`: sets `revoked_at = NOW()` on the presented `refresh_token` in PostgreSQL and persists `SETEX revoked_jti:{jti}` (`<=15m` TTL) in Redis **before** returning `204` (`503 AUTH_REVOCATION_UNAVAILABLE` if Redis write fails; protected requests fail closed `503` if Redis `revoked_jti` lookup fails).
-  - When `all_sessions = true`: revokes all active user `refresh_tokens` and increments `users.token_version = token_version + 1, tokens_valid_after = clock_timestamp()` in PostgreSQL, terminating **all** access tokens immediately with zero Redis cache dependency (`SECURITY_AND_PRIVACY.md §2.3`).
+  - When `all_sessions = false`: inside one PostgreSQL transaction, sets `revoked_at = NOW()` on the presented `refresh_token` **and** inserts `jti` into `revoked_access_tokens` (`expires_at = jwt.exp`), then mirrors `SETEX revoked_jti:{jti}` (`<=15m` TTL) in durable Redis (`AOF`). Because PostgreSQL `revoked_access_tokens` is authoritative inside the single DB auth lookup, Redis failover/data loss never re-authorizes a logged-out JWT (protected endpoints fail closed `503` if PostgreSQL or Redis check errors). Leaves other devices' sessions intact.
+  - When `all_sessions = true`: revokes all active user `refresh_tokens` and increments `users.token_version = token_version + 1` (`tokens_valid_after = clock_timestamp()` audit timestamp) in PostgreSQL, terminating **all** access tokens immediately with zero Redis cache dependency (`SECURITY_AND_PRIVACY.md §2.3`).
 - **Request Body:** `{ "refresh_token": "...", "all_sessions": false }`
 - **Response (`204 No Content`):** Empty body.
-- **Status Codes:** `204`, `401 UNAUTHORIZED`, `503 AUTH_REVOCATION_UNAVAILABLE`.
-- **DB Entities:** `refresh_tokens`, `users`, `audit_logs`.
+- **Status Codes:** `204`, `401 UNAUTHORIZED`, `503 SERVICE_UNAVAILABLE`.
+- **DB Entities:** `refresh_tokens`, `revoked_access_tokens`, `users`, `audit_logs`.
 
 ---
 
@@ -211,7 +211,7 @@ Collection endpoints support cursor pagination (`cursor`, `limit` default `20`, 
 
 ### 4.4 `POST /api/v1/profiles/{profile_id}/photo/upload-url`
 - **Auth:** Bearer JWT (`user`, owner-scoped).
-- **Purpose:** Bind a 5-min `pending_upload_id` ticket to `person_profiles` and issue a pre-signed S3 `PUT` URL to `staging/{user_id}/{upload_id}` targeting SigV4 `Content-Type` and exact `Content-Length` *(subject to `M1.3` AWS SDK/browser CORS PoC verification; `ADR-016`, `SECURITY_AND_PRIVACY.md §3.1`)*.
+- **Purpose:** Bind a 5-min `pending_upload_id` ticket (plus `pending_upload_sha256` if `sha256_base64` is supplied) to `person_profiles` and issue a pre-signed S3 `PUT` URL to `staging/{user_id}/{upload_id}` targeting SigV4 `Content-Type` and exact `Content-Length` *(subject to `M1.3` AWS SDK/browser CORS PoC verification; `ADR-016`, `SECURITY_AND_PRIVACY.md §3.1`)*.
 - **Request Body:** `{ "content_type": "image/jpeg", "byte_size": 2480192, "sha256_base64": null }`
 - **Validation Rules:** `content_type` in `['image/jpeg', 'image/png', 'image/webp']`; `1024 <= byte_size <= 15728640` (15 MB).
 - **Response (`200 OK`):** `{ "upload_id": "uuid", "upload_url": "https://s3...", "required_headers": { "Content-Type": "image/jpeg", "Content-Length": "2480192" }, "expires_at": "..." }`
@@ -220,10 +220,10 @@ Collection endpoints support cursor pagination (`cursor`, `limit` default `20`, 
 
 ### 4.5 `POST /api/v1/profiles/{profile_id}/photo/confirm`
 - **Auth:** Bearer JWT (`user`, owner-scoped).
-- **Purpose:** Verify `upload_id == profile.pending_upload_id` (unexpired), run synchronous **`S3 HeadObject`** check validating object existence, actual `ContentLength` (`1,024 .. 15,728,640` bytes), and checksum if supplied, clear upload ticket, and dispatch async `Taskiq` sanitization (`magic-byte` + EXIF strip), pose/mirror-selfie/NSFW validation, and reusable `person_representations` precomputation (`AI_ENGINE_SPEC.md §2–3`).
+- **Purpose:** Verify `upload_id == profile.pending_upload_id` (unexpired), run synchronous **`S3 HeadObject`** check validating object existence, actual `ContentLength` (`1,024 .. 15,728,640` bytes), and `ChecksumSHA256` against persisted `pending_upload_sha256` when supplied, clear upload ticket fields, and dispatch async `Taskiq` sanitization (`magic-byte` + EXIF strip), pose/mirror-selfie/NSFW validation, and reusable `person_representations` precomputation (`AI_ENGINE_SPEC.md §2–3`).
 - **Request Body:** `{ "upload_id": "uuid" }`
 - **Response (`202 Accepted`):** `{ "profile_id": "uuid", "validation_status": "validating", "poll_url": "/api/v1/profiles/{profile_id}/validation-status" }`
-- **Status Codes:** `202`, `401`, `404`, `409 UPLOAD_TICKET_MISMATCH_OR_EXPIRED`, `409 STAGING_OBJECT_NOT_FOUND`, `413 PAYLOAD_TOO_LARGE`.
+- **Status Codes:** `202`, `401`, `404`, `409 UPLOAD_TICKET_MISMATCH_OR_EXPIRED`, `409 UPLOAD_CHECKSUM_MISMATCH`, `409 STAGING_OBJECT_NOT_FOUND`, `413 PAYLOAD_TOO_LARGE`.
 - **DB Entities:** `person_profiles`, `person_representations`.
 
 ### 4.6 `GET /api/v1/profiles/{profile_id}/validation-status`
@@ -254,7 +254,7 @@ Collection endpoints support cursor pagination (`cursor`, `limit` default `20`, 
 
 ### 5.2 `POST /api/v1/garments/upload-url` & `POST /api/v1/garments/{garment_id}/confirm-upload`
 - **Auth:** Bearer JWT (`user`).
-- **Purpose:** Bind a 5-min `pending_upload_id` ticket to a new `garments` draft (or `draft_garment_id` from `/import-url`) and issue a pre-signed S3 `PUT` URL targeting `Content-Type` + exact `Content-Length` *(subject to `M1.3` AWS SDK/browser CORS PoC)*. On `/confirm-upload`, synchronously verify `pending_upload_id` + **`S3 HeadObject`** size (`1,024 .. 15,728,640` bytes) and dispatch async sanitization (`magic-byte` + EXIF strip) + `Grounded-SAM-2` / `BiRefNet` + `Florence-2` / `SigLIP 2` extraction & classification (`AI_ENGINE_SPEC.md §4`).
+- **Purpose:** Bind a 5-min `pending_upload_id` ticket (plus optional `pending_upload_sha256`) to a new `garments` draft (or `draft_garment_id` from `/import-url`) and issue a pre-signed S3 `PUT` URL targeting `Content-Type` + exact `Content-Length` *(subject to `M1.3` AWS SDK/browser CORS PoC)*. On `/confirm-upload`, synchronously verify `pending_upload_id`, **`S3 HeadObject`** size (`1,024 .. 15,728,640` bytes), and `ChecksumSHA256` against `pending_upload_sha256` when supplied, then dispatch async sanitization (`magic-byte` + EXIF strip) + `Grounded-SAM-2` / `BiRefNet` + `Florence-2` / `SigLIP 2` extraction & classification (`AI_ENGINE_SPEC.md §4`).
 - **Upload-URL Request Body:** `{ "content_type": "image/jpeg", "byte_size": 1843200, "sha256_base64": null, "draft_garment_id": null }`
 - **Upload-URL Response (`200 OK`):** `{ "garment_id": "uuid", "upload_id": "uuid", "upload_url": "https://s3...", "required_headers": { "Content-Type": "image/jpeg", "Content-Length": "1843200" }, "expires_at": "..." }`
 - **Confirm Request Body:** `{ "upload_id": "uuid", "crop_bbox": [x1, y1, x2, y2] }` (`crop_bbox` normalized `0..1` optional user override for cluttered/model-worn fallback).
@@ -267,7 +267,7 @@ Collection endpoints support cursor pagination (`cursor`, `limit` default `20`, 
 }
 ```
 - **When extraction completes (`GET /api/v1/garments/{garment_id}`):** Returns `extraction_status: "needs_confirmation"` (or `"ready"` / `"rejected"`), signed `isolated_image_url`, `mask_preview_url`, extraction confidence, predicted attributes, and computed `is_tryon_supported` flag.
-- **Status Codes:** `200`/`202`, `401`, `404`, `409 UPLOAD_TICKET_MISMATCH_OR_EXPIRED`, `409 STAGING_OBJECT_NOT_FOUND`, `413 PAYLOAD_TOO_LARGE`, `422`.
+- **Status Codes:** `200`/`202`, `401`, `404`, `409 UPLOAD_TICKET_MISMATCH_OR_EXPIRED`, `409 UPLOAD_CHECKSUM_MISMATCH`, `409 STAGING_OBJECT_NOT_FOUND`, `413 PAYLOAD_TOO_LARGE`, `422`.
 - **DB Entities:** `garments`, `garment_assets`.
 
 ### 5.3 `POST /api/v1/garments/import-url`
