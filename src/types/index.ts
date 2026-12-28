@@ -1,6 +1,8 @@
+import type { OutfitPersonMetaOut, OutfitSlotItemOut } from '@/api/types';
+
 export type ThemeMode = 'light' | 'dark';
 
-export type GarmentCategory = 'upper_body' | 'lower_body' | 'outerwear';
+export type GarmentCategory = 'upper_body' | 'lower_body' | 'outerwear' | 'other';
 
 export type GarmentSubcategory =
   | 'Formal Shirts'
@@ -14,9 +16,10 @@ export type GarmentSubcategory =
   | 'Jeans'
   | 'Chinos'
   | 'Formal Blazers'
-  | 'Casual Blazers';
+  | 'Casual Blazers'
+  | (string & {});
 
-export type SleeveType = 'Full Sleeve' | 'Half Sleeve' | 'Sleeveless' | 'Long Sleeve' | 'N/A';
+export type SleeveType = 'Full Sleeve' | 'Half Sleeve' | 'Sleeveless' | 'Long Sleeve' | 'N/A' | (string & {});
 
 export type StyleType =
   | 'Formal'
@@ -24,9 +27,10 @@ export type StyleType =
   | 'Casual'
   | 'Minimalist'
   | 'Streetwear'
-  | 'Business';
+  | 'Business'
+  | (string & {});
 
-export type ImportSource = 'Built-in' | 'Amazon' | 'Flipkart' | 'Myntra' | 'Other';
+export type ImportSource = 'Built-in' | 'Amazon' | 'Flipkart' | 'Myntra' | 'Upload' | 'Other' | (string & {});
 
 export interface PersonModel {
   id: string;
@@ -46,6 +50,13 @@ export interface PersonModel {
     waist: string;
     shoulder: string;
   };
+  isSampleModel?: boolean;
+  framingType?: 'upper_body' | 'full_body';
+  validationStatus?: 'pending_upload' | 'validating' | 'ready' | 'rejected' | 'failed' | string;
+  activeReprId?: string | null;
+  rejectionCode?: string | null;
+  rejectionMessage?: string | null;
+  createdAt?: string;
 }
 
 export interface Garment {
@@ -57,17 +68,24 @@ export interface Garment {
   color: string;
   colorHex: string;
   secondaryColorHex?: string;
-  pattern: 'Solid' | 'Striped' | 'Checked' | 'Textured' | 'Herringbone' | 'Minimal Print';
+  pattern: string;
   sleeveType: SleeveType;
   styleType: StyleType;
   price: number;
   brand: string;
   material: string;
-  fit: 'Slim' | 'Tailored' | 'Regular' | 'Relaxed';
+  fit: string;
   description: string;
   source?: ImportSource;
   sourceUrl?: string;
   isImported?: boolean;
+  isSystemCatalog?: boolean;
+  isTryonSupported?: boolean;
+  extractionStatus?: string;
+  rejectionReason?: string | null;
+  inWardrobe?: boolean;
+  garmentVersion?: number;
+  predictedAttrs?: Record<string, unknown>;
 }
 
 export type ShirtSleeveSetting = 'full' | 'half' | 'folded';
@@ -102,6 +120,10 @@ export interface SavedOutfit {
   updatedAt: string;
   isPrepreparedComposite?: boolean;
   notes?: string;
+  personMeta?: OutfitPersonMetaOut | null;
+  garmentSlots?: OutfitSlotItemOut[];
+  sourceResultId?: string | null;
+  aiDisclosureBadge?: string;
 }
 
 export interface TryOnRenderRequest {
@@ -140,7 +162,7 @@ export interface NotificationItem {
   type: 'info' | 'prototype' | 'wardrobe';
 }
 
-export type ImagePrivacyMode = 'local_only' | 'session_ephemeral' | 'blur_metadata';
+export type ImagePrivacyMode = 'private_signed' | 'local_only' | 'session_ephemeral' | 'blur_metadata';
 
 export interface UserProfile {
   displayName: string;

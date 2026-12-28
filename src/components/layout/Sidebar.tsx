@@ -55,7 +55,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
                 FitMirror
               </span>
               <span className="block text-[10px] font-medium uppercase tracking-widest text-neutral-400">
-                Studio Phase 1
+                AI Studio V1
               </span>
             </div>
           </NavLink>
@@ -126,16 +126,16 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
         </div>
       </div>
 
-      {/* Prototype Status Footer */}
+      {/* Privacy & Backend Status Footer */}
       <div className="mt-6 rounded-xl border border-neutral-200/80 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900/70">
         <div className="flex items-center gap-2">
-          <span className="h-2 w-2 rounded-full bg-violet-500" />
+          <span className="h-2 w-2 rounded-full bg-emerald-500" />
           <span className="text-xs font-semibold text-neutral-800 dark:text-neutral-200">
-            Interactive Prototype
+            Connected Workspace
           </span>
         </div>
         <p className="mt-1 text-[11px] leading-relaxed text-neutral-500 dark:text-neutral-400">
-          Simulated try-on &amp; local persistence. Real AI inference connects in Phase 2.
+          Private S3 storage, JWT token rotation &amp; unrestricted V1 generation.
         </p>
       </div>
     </div>

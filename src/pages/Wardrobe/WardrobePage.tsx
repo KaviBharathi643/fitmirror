@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Bookmark, Plus, PlusCircle, Search } from 'lucide-react';
+import { Bookmark, Loader2, Plus, PlusCircle, Search } from 'lucide-react';
 import { Garment, GarmentCategory } from '@/types';
 import { useAppStore } from '@/store/useAppStore';
+import { wardrobeApi } from '@/api/endpoints';
+import { mapGarmentFromApi } from '@/utils/mappers';
 import { GarmentCard } from '@/components/garments/GarmentCard';
 import { GarmentDetailModal } from '@/components/garments/GarmentDetailModal';
 import { EmptyState } from '@/components/common/EmptyState';
@@ -13,41 +15,62 @@ export function WardrobePage() {
   const wardrobeIds = useAppStore((s) => s.wardrobeIds);
   const selectedGarments = useAppStore((s) => s.selectedGarments);
   const toggleWardrobe = useAppStore((s) => s.toggleWardrobe);
+  const refreshGarmentById = useAppStore((s) => s.refreshGarmentById);
+  const deleteUserGarment = useAppStore((s) => s.deleteUserGarment);
   const selectGarment = useAppStore((s) => s.selectGarment);
 
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | GarmentCategory>('all');
+  const [tryonFilter, setTryonFilter] = useState<'all' | 'supported' | 'unsupported'>('all');
   const [colorFilter, setColorFilter] = useState<string>('all');
   const [detailGarment, setDetailGarment] = useState<Garment | null>(null);
   const [showAddDrawer, setShowAddDrawer] = useState(false);
 
-  const wardrobeGarments = useMemo(
-    () => allGarments.filter((g) => wardrobeIds.includes(g.id)),
-    [allGarments, wardrobeIds]
-  );
+  const [wardrobeGarments, setWardrobeGarments] = useState<Garment[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const fetchWardrobe = async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await wardrobeApi.list({
+        q: search.trim() || undefined,
+        category: categoryFilter !== 'all' ? categoryFilter : undefined,
+        color: colorFilter !== 'all' ? colorFilter : undefined,
+        tryon_supported:
+          tryonFilter === 'supported'
+            ? true
+            : tryonFilter === 'unsupported'
+              ? false
+              : undefined,
+        limit: 100,
+      });
+      setWardrobeGarments(res.items.map((w) => mapGarmentFromApi(w.garment)));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to load wardrobe items.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void fetchWardrobe();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search, categoryFilter, tryonFilter, colorFilter, wardrobeIds.length]);
 
   const nonWardrobeGarments = useMemo(
-    () => allGarments.filter((g) => !wardrobeIds.includes(g.id)),
+    () =>
+      allGarments.filter(
+        (g) => !wardrobeIds.includes(g.id) && g.extractionStatus !== 'rejected'
+      ),
     [allGarments, wardrobeIds]
   );
 
   const availableColors = useMemo(
-    () => Array.from(new Set(wardrobeGarments.map((g) => g.color))),
+    () => Array.from(new Set(wardrobeGarments.map((g) => g.color).filter(Boolean))),
     [wardrobeGarments]
   );
-
-  const filteredWardrobe = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return wardrobeGarments.filter((g) => {
-      if (categoryFilter !== 'all' && g.category !== categoryFilter) return false;
-      if (colorFilter !== 'all' && g.color !== colorFilter) return false;
-      if (q) {
-        const hay = `${g.name} ${g.brand} ${g.color} ${g.subcategory}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [wardrobeGarments, categoryFilter, colorFilter, search]);
 
   const handleTryOn = (garment: Garment) => {
     selectGarment(garment);
@@ -60,10 +83,11 @@ export function WardrobePage() {
       <div className="flex flex-col justify-between gap-4 rounded-2xl border border-neutral-200 bg-white p-5 sm:flex-row sm:items-center dark:border-neutral-800 dark:bg-neutral-900">
         <div>
           <h2 className="text-lg font-bold text-neutral-900 dark:text-neutral-100">
-            My Wardrobe ({wardrobeGarments.length} Saved Garments)
+            My Wardrobe ({wardrobeIds.length} Saved Garments)
           </h2>
           <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-            Curate your personal collection of shirts, trousers, blazers, and imported garments stored in LocalStorage.
+            Curate your collection of catalog and custom garments. Unsupported post-V1 pieces remain stored and
+            clearly marked unavailable for virtual try-on.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -90,7 +114,7 @@ export function WardrobePage() {
         <div className="rounded-2xl border border-violet-200 bg-violet-50/40 p-4 dark:border-violet-800/60 dark:bg-violet-950/20">
           <div className="mb-3 flex items-center justify-between">
             <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-              Quick-Add Sample Garments to Wardrobe
+              Quick-Add Garments to Wardrobe
             </h3>
             <button
               type="button"
@@ -107,17 +131,23 @@ export function WardrobePage() {
                 className="flex items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-white p-2.5 dark:border-neutral-800 dark:bg-neutral-900"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <img src={g.image} alt={g.name} className="h-10 w-10 rounded-lg bg-neutral-50 object-contain p-0.5" />
+                  <img
+                    src={g.image}
+                    alt={g.name}
+                    className="h-10 w-10 rounded-lg bg-neutral-50 object-contain p-0.5"
+                  />
                   <div className="min-w-0">
                     <p className="truncate text-xs font-semibold text-neutral-900 dark:text-neutral-100">
                       {g.name}
                     </p>
-                    <p className="text-[11px] text-neutral-500">{g.subcategory}</p>
+                    <p className="text-[11px] text-neutral-500">
+                      {g.subcategory} · {g.isTryonSupported ? 'V1 Eligible' : 'Post-V1'}
+                    </p>
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => toggleWardrobe(g.id)}
+                  onClick={() => void toggleWardrobe(g.id)}
                   className="shrink-0 rounded-lg bg-violet-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-violet-700"
                 >
                   + Add
@@ -153,7 +183,7 @@ export function WardrobePage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative flex-1 sm:w-56 sm:flex-none">
+          <div className="relative flex-1 sm:w-52 sm:flex-none">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-neutral-400" />
             <input
               type="search"
@@ -163,6 +193,16 @@ export function WardrobePage() {
               className="w-full rounded-xl border border-neutral-200 bg-neutral-50 py-1.5 pr-3 pl-9 text-xs text-neutral-900 focus:border-violet-500 focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
             />
           </div>
+
+          <select
+            value={tryonFilter}
+            onChange={(e) => setTryonFilter(e.target.value as 'all' | 'supported' | 'unsupported')}
+            className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-1.5 text-xs font-medium text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
+          >
+            <option value="all">All Eligibility</option>
+            <option value="supported">V1 Try-On Eligible</option>
+            <option value="unsupported">Unavailable for Virtual Try-On</option>
+          </select>
 
           <select
             value={colorFilter}
@@ -179,12 +219,25 @@ export function WardrobePage() {
         </div>
       </div>
 
-      {/* Wardrobe Grid */}
-      {filteredWardrobe.length === 0 ? (
+      {errorMsg && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
+          {errorMsg}
+        </div>
+      )}
+
+      {loading ? (
+        <div className="flex items-center justify-center py-16 text-sm text-neutral-500">
+          <Loader2 className="mr-2 h-4 w-4 animate-spin text-violet-600" /> Loading your wardrobe...
+        </div>
+      ) : wardrobeGarments.length === 0 ? (
         <EmptyState
           icon={Bookmark}
-          title="Your filtered wardrobe is empty"
-          description="Add garments from the Clothing Library or import a product to populate your personal wardrobe."
+          title={wardrobeIds.length === 0 ? 'Your wardrobe is empty' : 'No wardrobe matches'}
+          description={
+            wardrobeIds.length === 0
+              ? 'Save garments from the Clothing Library or upload your own items.'
+              : 'Adjust your filters or search terms.'
+          }
           action={
             <Link
               to="/library"
@@ -195,24 +248,29 @@ export function WardrobePage() {
           }
         />
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {filteredWardrobe.map((garment) => {
-            const isSelected =
-              selectedGarments.upperId === garment.id ||
-              selectedGarments.lowerId === garment.id ||
-              selectedGarments.outerId === garment.id;
-            return (
-              <GarmentCard
-                key={garment.id}
-                garment={garment}
-                isSelected={isSelected}
-                isInWardrobe={true}
-                onSelect={handleTryOn}
-                onToggleWardrobe={toggleWardrobe}
-                onViewDetails={setDetailGarment}
-              />
-            );
-          })}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+          {wardrobeGarments.map((garment) => (
+            <GarmentCard
+              key={garment.id}
+              garment={garment}
+              isSelected={
+                selectedGarments.upperId === garment.id ||
+                selectedGarments.lowerId === garment.id ||
+                selectedGarments.outerId === garment.id
+              }
+              isInWardrobe
+              onSelect={handleTryOn}
+              onToggleWardrobe={(id) => void toggleWardrobe(id)}
+              onViewDetails={setDetailGarment}
+              onRefreshImage={async (id) => {
+                const fresh = await refreshGarmentById(id);
+                if (fresh) {
+                  setWardrobeGarments((prev) => prev.map((it) => (it.id === id ? fresh : it)));
+                }
+                return fresh?.image || null;
+              }}
+            />
+          ))}
         </div>
       )}
 
@@ -221,8 +279,19 @@ export function WardrobePage() {
         open={Boolean(detailGarment)}
         onClose={() => setDetailGarment(null)}
         isInWardrobe={detailGarment ? wardrobeIds.includes(detailGarment.id) : false}
-        onToggleWardrobe={toggleWardrobe}
+        onToggleWardrobe={(id) => void toggleWardrobe(id)}
         onTryOn={handleTryOn}
+        onGarmentUpdated={async (id) => {
+          const fresh = await refreshGarmentById(id);
+          if (fresh) {
+            setWardrobeGarments((prev) => prev.map((g) => (g.id === id ? fresh : g)));
+            setDetailGarment(fresh);
+          }
+        }}
+        onDeleteGarment={async (id) => {
+          await deleteUserGarment(id);
+          setWardrobeGarments((prev) => prev.filter((g) => g.id !== id));
+        }}
       />
     </div>
   );

@@ -1,60 +1,67 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Search, Sparkles, User } from 'lucide-react';
-import { Garment, GarmentCategory, PersonModel } from '@/types';
+import { Link, useNavigate } from 'react-router-dom';
+import { AlertCircle, Search, Sparkles, User } from 'lucide-react';
+import { Garment, GarmentCategory } from '@/types';
 import { useAppStore } from '@/store/useAppStore';
-import { SAMPLE_PEOPLE } from '@/data/samplePeople';
 import { PersonSelector } from '@/components/person/PersonSelector';
 import { GarmentCard } from '@/components/garments/GarmentCard';
 import { GarmentDetailModal } from '@/components/garments/GarmentDetailModal';
 import { TryOnCanvas } from '@/components/tryon/TryOnCanvas';
 import { TryOnControlsPanel } from '@/components/tryon/TryOnControlsPanel';
 import { Modal } from '@/components/common/Modal';
-import { PrototypeBadge } from '@/components/common/PrototypeBadge';
 
 type MobileTab = 'catalog' | 'preview' | 'customize';
+
+const IN_PROGRESS_STATUSES = new Set(['queued', 'processing', 'retrying', 'moderating']);
 
 export function VirtualTryOnPage() {
   const navigate = useNavigate();
 
+  const profiles = useAppStore((s) => s.profiles);
   const selectedPersonId = useAppStore((s) => s.selectedPersonId);
   const selectedGarments = useAppStore((s) => s.selectedGarments);
-  const customization = useAppStore((s) => s.customization);
   const wardrobeIds = useAppStore((s) => s.wardrobeIds);
-  const tryOnResult = useAppStore((s) => s.tryOnResult);
-  const isRenderingTryOn = useAppStore((s) => s.isRenderingTryOn);
   const allGarments = useAppStore((s) => s.allGarments);
+  const activeTryOnJob = useAppStore((s) => s.activeTryOnJob);
+  const isSubmittingTryOn = useAppStore((s) => s.isSubmittingTryOn);
+  const tryOnError = useAppStore((s) => s.tryOnError);
 
   const setSelectedPerson = useAppStore((s) => s.setSelectedPerson);
   const selectGarment = useAppStore((s) => s.selectGarment);
   const clearGarmentSlot = useAppStore((s) => s.clearGarmentSlot);
-  const updateCustomization = useAppStore((s) => s.updateCustomization);
-  const applyPresetLook = useAppStore((s) => s.applyPresetLook);
-  const resetOutfit = useAppStore((s) => s.resetOutfit);
   const toggleWardrobe = useAppStore((s) => s.toggleWardrobe);
-  const saveCurrentOutfit = useAppStore((s) => s.saveCurrentOutfit);
+  const refreshGarmentById = useAppStore((s) => s.refreshGarmentById);
+  const startTryOnJob = useAppStore((s) => s.startTryOnJob);
+  const pollTryOnJob = useAppStore((s) => s.pollTryOnJob);
+  const regenerateTryOnJob = useAppStore((s) => s.regenerateTryOnJob);
+  const cancelTryOnJob = useAppStore((s) => s.cancelTryOnJob);
+  const refreshTryOnResultUrl = useAppStore((s) => s.refreshTryOnResultUrl);
+  const saveResultAsOutfit = useAppStore((s) => s.saveResultAsOutfit);
   const addToCompare = useAppStore((s) => s.addToCompare);
-  const runSimulatedTryOn = useAppStore((s) => s.runSimulatedTryOn);
 
   const [mobileTab, setMobileTab] = useState<MobileTab>('preview');
   const [categoryTab, setCategoryTab] = useState<'all' | GarmentCategory>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [detailGarment, setDetailGarment] = useState<Garment | null>(null);
-  const [inspectPerson, setInspectPerson] = useState<PersonModel | null>(null);
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [outfitName, setOutfitName] = useState('');
   const [outfitNotes, setOutfitNotes] = useState('');
+  const [savingOutfit, setSavingOutfit] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [saveBanner, setSaveBanner] = useState<string | null>(null);
 
+  // Poll active background tryon job while running
   useEffect(() => {
-    if (!tryOnResult) {
-      void runSimulatedTryOn();
-    }
-  }, [tryOnResult, runSimulatedTryOn]);
+    if (!activeTryOnJob || !IN_PROGRESS_STATUSES.has(activeTryOnJob.status)) return;
+    const timer = window.setInterval(() => {
+      void pollTryOnJob(activeTryOnJob.job_id);
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [activeTryOnJob, pollTryOnJob]);
 
   const activePerson = useMemo(
-    () => SAMPLE_PEOPLE.find((p) => p.id === selectedPersonId) || SAMPLE_PEOPLE[0],
-    [selectedPersonId]
+    () => profiles.find((p) => p.id === selectedPersonId) || profiles[0] || null,
+    [profiles, selectedPersonId]
   );
 
   const upperGarment = useMemo(
@@ -82,29 +89,63 @@ export function VirtualTryOnPage() {
     });
   }, [allGarments, categoryTab, searchQuery]);
 
+  const blockingReason = useMemo(() => {
+    if (!activePerson) return 'Create or select a personal profile in My Profile first.';
+    if (activePerson.validationStatus !== 'ready') {
+      return `Selected profile "${activePerson.name}" has status "${activePerson.validationStatus}" (requires validated "ready" representation).`;
+    }
+    if (!upperGarment) return 'Select an eligible V1 upper-body garment.';
+    if (!upperGarment.isTryonSupported || upperGarment.extractionStatus !== 'ready') {
+      return `Garment "${upperGarment.name}" is ${
+        upperGarment.extractionStatus !== 'ready'
+          ? `still "${upperGarment.extractionStatus}"`
+          : 'unavailable for V1 virtual try-on'
+      }.`;
+    }
+    return null;
+  }, [activePerson, upperGarment]);
+
+  const canGenerate = blockingReason === null;
+  const succeededResultId =
+    activeTryOnJob?.status === 'succeeded' ? activeTryOnJob.result?.id || null : null;
+
   const handleOpenSaveModal = () => {
-    const suggested =
-      [activePerson.name.split(' ')[0], outerGarment?.color || upperGarment?.color, 'Look']
-        .filter(Boolean)
-        .join(' ');
-    setOutfitName(suggested);
+    const suggested = [
+      activePerson?.name.split(' ')[0],
+      upperGarment?.color,
+      upperGarment?.subcategory,
+    ]
+      .filter(Boolean)
+      .join(' ');
+    setOutfitName(suggested || 'My Look');
     setOutfitNotes('');
+    setSaveError(null);
     setSaveModalOpen(true);
   };
 
-  const handleConfirmSave = (e: React.FormEvent) => {
+  const handleConfirmSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const saved = saveCurrentOutfit(outfitName, outfitNotes);
-    setSaveModalOpen(false);
-    setSaveBanner(`Saved "${saved.name}" to Saved Outfits`);
-    setTimeout(() => setSaveBanner(null), 3500);
+    if (!succeededResultId) return;
+    setSavingOutfit(true);
+    setSaveError(null);
+    try {
+      const saved = await saveResultAsOutfit(succeededResultId, outfitName, outfitNotes);
+      setSaveModalOpen(false);
+      setSaveBanner(`Saved "${saved.name}" permanently to Saved Outfits.`);
+      setTimeout(() => setSaveBanner(null), 4000);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Failed to save outfit.');
+    } finally {
+      setSavingOutfit(false);
+    }
   };
 
-  const handleAddAndCompare = () => {
-    const autoName = `${activePerson.name.split(' ')[0]} ${
-      outerGarment?.subcategory || upperGarment?.subcategory || 'Studio'
-    } Look`;
-    const saved = saveCurrentOutfit(autoName, 'Added from Virtual Try-On workspace');
+  const handleAddAndCompare = async () => {
+    if (!succeededResultId) return;
+    const autoName = `${activePerson?.name.split(' ')[0] || 'Look'} ${
+      upperGarment?.subcategory || 'Outfit'
+    }`;
+    const saved = await saveResultAsOutfit(succeededResultId, autoName, 'Saved for side-by-side comparison');
     addToCompare(saved.id);
     navigate('/compare');
   };
@@ -124,13 +165,13 @@ export function VirtualTryOnPage() {
         </div>
       )}
 
-      {/* Mobile / Tablet Tab Switcher */}
+      {/* Mobile Tab Switcher */}
       <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-neutral-200 bg-white p-1.5 xl:hidden dark:border-neutral-800 dark:bg-neutral-900">
         {(
           [
-            { id: 'catalog', label: '1. Model & Clothes' },
-            { id: 'preview', label: '2. Studio Preview' },
-            { id: 'customize', label: '3. Customize & Save' },
+            { id: 'catalog', label: '1. Model & Tops' },
+            { id: 'preview', label: '2. AI Studio' },
+            { id: 'customize', label: '3. Outfit & Save' },
           ] as Array<{ id: MobileTab; label: string }>
         ).map((tab) => (
           <button
@@ -148,49 +189,54 @@ export function VirtualTryOnPage() {
         ))}
       </div>
 
-      {/* 3-Column Fitting Room Layout */}
+      {/* 3-Column Fitting Room */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        {/* LEFT PANEL: Model Selector + Clothing Library */}
+        {/* LEFT: Profile & Garment Picker */}
         <section
           className={`flex flex-col gap-4 xl:col-span-3 ${
             mobileTab === 'catalog' ? 'block' : 'hidden xl:flex'
           }`}
         >
-          {/* Person Selector */}
           <div className="rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
             <div className="mb-2.5 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <User className="h-4 w-4 text-violet-600 dark:text-violet-400" />
                 <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-                  Sample Model
+                  Person Profile
                 </h2>
               </div>
-              <button
-                type="button"
-                onClick={() => setInspectPerson(activePerson)}
+              <Link
+                to="/profile"
                 className="text-[11px] font-medium text-violet-600 hover:underline dark:text-violet-400"
               >
-                Model Info
-              </button>
+                Manage / Upload
+              </Link>
             </div>
             <PersonSelector
-              people={SAMPLE_PEOPLE}
+              people={profiles}
               selectedPersonId={selectedPersonId}
               onSelect={setSelectedPerson}
               variant="compact"
             />
-            <div className="mt-2.5">
-              <PrototypeBadge type="person_processing" />
-            </div>
+            {activePerson && activePerson.validationStatus !== 'ready' && (
+              <p className="mt-2.5 flex items-start gap-1.5 rounded-xl bg-amber-50 p-2 text-[11px] text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>
+                  This profile is not yet validated (`{activePerson.validationStatus}`). Upload a portrait in{' '}
+                  <Link to="/profile" className="underline">
+                    My Profile
+                  </Link>
+                  .
+                </span>
+              </p>
+            )}
           </div>
 
-          {/* Clothing Selector */}
           <div className="flex flex-1 flex-col rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
                 Garments ({filteredGarments.length})
               </h2>
-              <PrototypeBadge type="garment_detection" />
             </div>
 
             <div className="relative mb-2.5">
@@ -199,7 +245,7 @@ export function VirtualTryOnPage() {
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search shirts, blazers, trousers..."
+                placeholder="Search garments..."
                 className="w-full rounded-xl border border-neutral-200 bg-neutral-50 py-1.5 pr-3 pl-8 text-xs text-neutral-900 focus:border-violet-500 focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
               />
             </div>
@@ -245,6 +291,10 @@ export function VirtualTryOnPage() {
                       setMobileTab('preview');
                     }}
                     onViewDetails={setDetailGarment}
+                    onRefreshImage={async (id) => {
+                      const fresh = await refreshGarmentById(id);
+                      return fresh?.image || null;
+                    }}
                   />
                 );
               })}
@@ -252,26 +302,26 @@ export function VirtualTryOnPage() {
           </div>
         </section>
 
-        {/* CENTER PANEL: Model Preview Canvas */}
+        {/* CENTER: AI Try-On Canvas */}
         <section
           className={`xl:col-span-5 ${mobileTab === 'preview' ? 'block' : 'hidden xl:block'}`}
         >
           <TryOnCanvas
             person={activePerson}
             upperGarment={upperGarment}
-            lowerGarment={lowerGarment}
-            outerGarment={outerGarment}
-            customization={customization}
-            tryOnResult={tryOnResult}
-            isRendering={isRenderingTryOn}
-            onResetOutfit={resetOutfit}
-            onApplyPreset={(preset) =>
-              applyPresetLook(preset.personId, preset.garmentIds, preset.customization)
-            }
+            activeJob={activeTryOnJob}
+            isSubmitting={isSubmittingTryOn}
+            errorMsg={tryOnError}
+            canGenerate={canGenerate}
+            blockingReason={blockingReason}
+            onGenerate={() => void startTryOnJob()}
+            onRegenerate={(id) => void regenerateTryOnJob(id)}
+            onCancel={(id) => void cancelTryOnJob(id)}
+            onRefreshResultUrl={refreshTryOnResultUrl}
           />
         </section>
 
-        {/* RIGHT PANEL: Outfit Summary & Customization */}
+        {/* RIGHT: Outfit Summary & Coming Post-V1 Controls */}
         <section
           className={`xl:col-span-4 ${mobileTab === 'customize' ? 'block' : 'hidden xl:block'}`}
         >
@@ -280,11 +330,10 @@ export function VirtualTryOnPage() {
             upperGarment={upperGarment}
             lowerGarment={lowerGarment}
             outerGarment={outerGarment}
-            customization={customization}
-            onUpdateCustomization={updateCustomization}
+            hasSaveableResult={Boolean(succeededResultId)}
             onClearSlot={clearGarmentSlot}
             onOpenSaveModal={handleOpenSaveModal}
-            onAddAndCompare={handleAddAndCompare}
+            onAddAndCompare={() => void handleAddAndCompare()}
           />
         </section>
       </div>
@@ -292,9 +341,9 @@ export function VirtualTryOnPage() {
       {/* Save Outfit Modal */}
       <Modal
         open={saveModalOpen}
-        onClose={() => setSaveModalOpen(false)}
-        title="Save Outfit Combination"
-        subtitle="Persisted in browser LocalStorage for quick reopening or comparison."
+        onClose={() => !savingOutfit && setSaveModalOpen(false)}
+        title="Save Try-On Result as Outfit"
+        subtitle="Promotes this unsaved preview permanently into private S3 storage."
         maxWidthClass="max-w-md"
       >
         <form onSubmit={handleConfirmSave} className="space-y-4">
@@ -307,8 +356,8 @@ export function VirtualTryOnPage() {
               required
               value={outfitName}
               onChange={(e) => setOutfitName(e.target.value)}
-              placeholder="e.g. Friday Client Meeting Look"
-              className="w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2 text-sm text-neutral-900 focus:border-violet-500 focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
+              placeholder="e.g. Friday Oxford Look"
+              className="w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2 text-sm text-neutral-900 focus:border-violet-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
             />
           </div>
           <div>
@@ -319,13 +368,19 @@ export function VirtualTryOnPage() {
               rows={2}
               value={outfitNotes}
               onChange={(e) => setOutfitNotes(e.target.value)}
-              placeholder="Sleeve length, occasion, or fit preference..."
-              className="w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2 text-sm text-neutral-900 focus:border-violet-500 focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
+              placeholder="Fit observations, occasion..."
+              className="w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2 text-sm text-neutral-900 focus:border-violet-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
             />
           </div>
+          {saveError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+              {saveError}
+            </div>
+          )}
           <div className="flex justify-end gap-2">
             <button
               type="button"
+              disabled={savingOutfit}
               onClick={() => setSaveModalOpen(false)}
               className="rounded-xl border border-neutral-200 px-4 py-2 text-xs font-semibold text-neutral-700 dark:border-neutral-700 dark:text-neutral-300"
             >
@@ -333,82 +388,24 @@ export function VirtualTryOnPage() {
             </button>
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-4 py-2 text-xs font-semibold text-white hover:bg-violet-700"
+              disabled={savingOutfit}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-4 py-2 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              Save Outfit
+              {savingOutfit ? 'Saving...' : 'Save Outfit'}
             </button>
           </div>
         </form>
       </Modal>
 
-      {/* Garment Detail Modal */}
       <GarmentDetailModal
         garment={detailGarment}
         open={Boolean(detailGarment)}
         onClose={() => setDetailGarment(null)}
         isInWardrobe={detailGarment ? wardrobeIds.includes(detailGarment.id) : false}
-        onToggleWardrobe={toggleWardrobe}
+        onToggleWardrobe={(id) => void toggleWardrobe(id)}
         onTryOn={selectGarment}
       />
-
-      {/* Sample Model Detail Modal */}
-      <Modal
-        open={Boolean(inspectPerson)}
-        onClose={() => setInspectPerson(null)}
-        title={inspectPerson?.name || 'Sample Model'}
-        subtitle="Built-in studio sample model (not AI-generated)"
-        maxWidthClass="max-w-lg"
-      >
-        {inspectPerson && (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <img
-              src={inspectPerson.fullBodyImage}
-              alt={inspectPerson.name}
-              className="aspect-[3/4] w-full rounded-xl object-cover object-top"
-            />
-            <div className="space-y-3 text-xs">
-              <p className="text-sm leading-relaxed text-neutral-600 dark:text-neutral-300">
-                {inspectPerson.description}
-              </p>
-              <div className="space-y-1.5 rounded-xl bg-neutral-50 p-3 dark:bg-neutral-800">
-                <div>
-                  <span className="text-neutral-400">Body Proportions:</span>{' '}
-                  <strong className="text-neutral-800 dark:text-neutral-200">
-                    {inspectPerson.bodyType}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-neutral-400">Height:</span>{' '}
-                  <strong className="text-neutral-800 dark:text-neutral-200">
-                    {inspectPerson.heightCm} cm
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-neutral-400">Skin Tone:</span>{' '}
-                  <strong className="text-neutral-800 dark:text-neutral-200">
-                    {inspectPerson.skinTone}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-neutral-400">Hairstyle:</span>{' '}
-                  <strong className="text-neutral-800 dark:text-neutral-200">
-                    {inspectPerson.hairStyle}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-neutral-400">Chest / Waist / Shoulder:</span>{' '}
-                  <strong className="text-neutral-800 dark:text-neutral-200">
-                    {inspectPerson.measurements.chest} / {inspectPerson.measurements.waist} /{' '}
-                    {inspectPerson.measurements.shoulder}
-                  </strong>
-                </div>
-              </div>
-              <PrototypeBadge type="person_processing" />
-            </div>
-          </div>
-        )}
-      </Modal>
     </div>
   );
 }

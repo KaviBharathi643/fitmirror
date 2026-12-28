@@ -1,23 +1,40 @@
 import { create } from 'zustand';
 import {
+  ApiError,
+  clearAuthTokens,
+  hasStoredSession,
+  onSessionExpired,
+  refreshAccessTokenSingleFlight,
+} from '@/api/client';
+import {
+  authApi,
+  garmentsApi,
+  outfitsApi,
+  profilesApi,
+  tryonApi,
+  usersApi,
+  wardrobeApi,
+} from '@/api/endpoints';
+import type {
+  DeletionReceiptResponse,
+  TryOnJobOut,
+  UpdateUserMePayload,
+  UserMeResponse,
+  WardrobeItemOut,
+} from '@/api/types';
+import type {
   AppSettings,
   Garment,
+  GarmentCategory,
   NotificationItem,
   OutfitCustomization,
-  RecentTryOnEntry,
+  PersonModel,
   SavedOutfit,
   SelectedGarments,
-  TryOnRenderResult,
+  StyleType,
   UserProfile,
 } from '@/types';
-import { SAMPLE_PEOPLE } from '@/data/samplePeople';
-import { DEFAULT_WARDROBE_IDS, SAMPLE_GARMENTS } from '@/data/sampleGarments';
-import { DEFAULT_SAVED_OUTFITS, PREPREPARED_COMPOSITES } from '@/data/sampleOutfits';
-import { wardrobeService } from '@/services/wardrobeService';
-import { outfitService } from '@/services/outfitService';
-import { mockTryOnService } from '@/services/mockTryOnService';
-
-const STATE_KEY = 'fitmirror_app_state_v1';
+import { mapGarmentFromApi, mapOutfitFromApi, mapProfileFromApi } from '@/utils/mappers';
 
 const DEFAULT_CUSTOMIZATION: OutfitCustomization = {
   shirtSleeve: 'full',
@@ -25,86 +42,34 @@ const DEFAULT_CUSTOMIZATION: OutfitCustomization = {
   blazerState: 'open',
   trouserStyle: 'tailored',
   trouserColorOverride: null,
-  layerMode: 'shirt_blazer',
-};
-
-const DEFAULT_SELECTED_GARMENTS: SelectedGarments = {
-  upperId: 'g-fs-01',
-  lowerId: 'g-ft-01',
-  outerId: 'g-fb-01',
-};
-
-const DEFAULT_PROFILE: UserProfile = {
-  displayName: 'Alex Mercer',
-  email: 'alex.mercer@fitmirror.demo',
-  role: 'Product Reviewer',
-  location: 'San Francisco, CA',
-  preferredCategories: ['upper_body', 'lower_body', 'outerwear'],
-  preferredStyles: ['Smart Casual', 'Formal', 'Minimalist'],
-  avatarInitials: 'AM',
+  layerMode: 'shirt_only',
 };
 
 const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
-  imagePrivacy: 'local_only',
+  imagePrivacy: 'private_signed',
   showPrototypeStatusLabels: true,
   simulatedLatencyMs: 400,
   autoSaveHistory: true,
 };
 
-const DEFAULT_NOTIFICATIONS: NotificationItem[] = [
-  {
-    id: 'n-1',
-    title: 'Phase 1 Prototype Ready',
-    description: 'Try switching between 4 studio models and 6 pre-prepared outfit composites.',
-    time: 'Just now',
-    read: false,
-    type: 'prototype',
-  },
-  {
-    id: 'n-2',
-    title: 'Wardrobe Synced Locally',
-    description: '12 curated garments and 4 saved outfits are stored in your browser LocalStorage.',
-    time: '5m ago',
-    read: false,
-    type: 'wardrobe',
-  },
-  {
-    id: 'n-3',
-    title: 'AI Inference Pipeline (Phase 2)',
-    description: 'Live photo upload and virtual try-on neural rendering are simulated in this release.',
-    time: '1h ago',
-    read: true,
-    type: 'info',
-  },
-];
+const DEFAULT_PROFILE: UserProfile = {
+  displayName: 'FitMirror User',
+  email: '',
+  role: 'user',
+  location: '',
+  preferredCategories: ['upper_body'],
+  preferredStyles: ['Smart Casual'],
+  avatarInitials: 'FM',
+};
 
-interface PersistedSlice {
-  selectedPersonId: string;
-  selectedGarments: SelectedGarments;
-  customization: OutfitCustomization;
-  compareOutfitIds: string[];
-  recentTryOns: RecentTryOnEntry[];
-  userProfile: UserProfile;
-  settings: AppSettings;
-}
-
-function loadPersistedSlice(): Partial<PersistedSlice> {
-  try {
-    const raw = localStorage.getItem(STATE_KEY);
-    if (!raw) return {};
-    return JSON.parse(raw) as Partial<PersistedSlice>;
-  } catch {
-    return {};
-  }
-}
-
-function persistSlice(slice: PersistedSlice) {
-  try {
-    localStorage.setItem(STATE_KEY, JSON.stringify(slice));
-  } catch {
-    // Ignore storage errors
-  }
+function computeInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'FM';
+  return parts
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || '')
+    .join('');
 }
 
 function applyThemeClass(theme: 'light' | 'dark') {
@@ -113,396 +78,745 @@ function applyThemeClass(theme: 'light' | 'dark') {
   }
 }
 
-const initialPersisted = loadPersistedSlice();
-const initialSettings: AppSettings = { ...DEFAULT_SETTINGS, ...(initialPersisted.settings || {}) };
-applyThemeClass(initialSettings.theme);
-mockTryOnService.setLatency(initialSettings.simulatedLatencyMs);
+function userMeToProfile(me: UserMeResponse): UserProfile {
+  return {
+    displayName: me.display_name,
+    email: me.email || '',
+    role: me.role,
+    location: me.preferences.location || '',
+    preferredCategories: me.preferences.preferred_categories as GarmentCategory[],
+    preferredStyles: me.preferences.preferred_styles as StyleType[],
+    avatarInitials: computeInitials(me.display_name),
+  };
+}
 
-const initialPersonId = initialPersisted.selectedPersonId || SAMPLE_PEOPLE[0].id;
-const initialGarments = initialPersisted.selectedGarments || DEFAULT_SELECTED_GARMENTS;
-const initialCustomization = initialPersisted.customization || DEFAULT_CUSTOMIZATION;
+export type AuthStatus = 'checking' | 'authenticated' | 'unauthenticated';
 
 interface AppState {
+  authStatus: AuthStatus;
+  userMe: UserMeResponse | null;
+  authNotice: string | null;
+  lastDeletionReceipt: DeletionReceiptResponse | null;
+  globalError: string | null;
+  isHydrating: boolean;
+
+  profiles: PersonModel[];
   selectedPersonId: string;
   selectedGarments: SelectedGarments;
   customization: OutfitCustomization;
-  wardrobeIds: string[];
-  customGarments: Garment[];
+
   allGarments: Garment[];
+  garmentsHasMore: boolean;
+  garmentsNextCursor: string | null;
+  wardrobeIds: string[];
+  wardrobeItems: WardrobeItemOut[];
+
   savedOutfits: SavedOutfit[];
   compareOutfitIds: string[];
-  recentTryOns: RecentTryOnEntry[];
+  compareOutfitsData: SavedOutfit[];
   notifications: NotificationItem[];
   userProfile: UserProfile;
   settings: AppSettings;
   globalSearch: string;
 
-  tryOnResult: TryOnRenderResult | null;
-  isRenderingTryOn: boolean;
-  renderCounter: number;
+  activeTryOnJob: TryOnJobOut | null;
+  tryOnHistory: TryOnJobOut[];
+  isSubmittingTryOn: boolean;
+  tryOnError: string | null;
+
+  clearAuthNotice: () => void;
+  clearDeletionReceipt: () => void;
+  clearGlobalError: () => void;
+  bootstrapSession: () => Promise<void>;
+  hydrateWorkspace: () => Promise<void>;
+  login: (email: string, password: string) => Promise<void>;
+  register: (payload: {
+    email: string;
+    password: string;
+    displayName: string;
+    isAdultConfirmed: boolean;
+  }) => Promise<void>;
+  logout: (allSessions?: boolean) => Promise<void>;
+  deleteAccount: () => Promise<DeletionReceiptResponse>;
 
   setGlobalSearch: (query: string) => void;
-  runSimulatedTryOn: () => Promise<void>;
+  refreshProfiles: () => Promise<void>;
+  refreshProfileById: (profileId: string) => Promise<PersonModel | null>;
+  deletePersonalProfile: (profileId: string) => Promise<DeletionReceiptResponse>;
   setSelectedPerson: (personId: string) => void;
+
+  loadGarments: (params?: { append?: boolean }) => Promise<void>;
+  refreshGarmentById: (garmentId: string) => Promise<Garment | null>;
+  upsertGarmentInState: (garment: Garment) => void;
+  deleteUserGarment: (garmentId: string) => Promise<DeletionReceiptResponse>;
+
+  loadWardrobe: () => Promise<void>;
+  toggleWardrobe: (garmentId: string) => Promise<void>;
+
   selectGarment: (garment: Garment) => void;
   clearGarmentSlot: (slot: 'upper' | 'lower' | 'outer') => void;
   updateCustomization: (partial: Partial<OutfitCustomization>) => void;
-  applyPresetLook: (
-    personId: string,
-    garmentIds: SelectedGarments,
-    customization: OutfitCustomization
-  ) => void;
-  resetOutfit: () => void;
 
-  toggleWardrobe: (garmentId: string) => void;
-  addImportedGarment: (garment: Garment, addToWardrobe?: boolean) => void;
+  startTryOnJob: (options?: {
+    forceRegenerate?: boolean;
+    targetResolution?: '768x1024' | '576x864';
+  }) => Promise<TryOnJobOut | null>;
+  pollTryOnJob: (jobId: string) => Promise<TryOnJobOut | null>;
+  regenerateTryOnJob: (jobId: string) => Promise<TryOnJobOut | null>;
+  cancelTryOnJob: (jobId: string) => Promise<TryOnJobOut | null>;
+  refreshTryOnResultUrl: (resultId: string) => Promise<string | null>;
 
-  saveCurrentOutfit: (name: string, notes?: string) => SavedOutfit;
-  renameSavedOutfit: (id: string, name: string) => void;
-  deleteSavedOutfit: (id: string) => void;
+  loadOutfits: () => Promise<void>;
+  refreshOutfitById: (outfitId: string) => Promise<SavedOutfit | null>;
+  saveResultAsOutfit: (resultId: string, name: string, notes?: string) => Promise<SavedOutfit>;
+  renameSavedOutfit: (outfitId: string, name: string, notes?: string | null) => Promise<void>;
+  deleteSavedOutfit: (outfitId: string) => Promise<DeletionReceiptResponse>;
   loadOutfitIntoTryOn: (outfit: SavedOutfit) => void;
 
   addToCompare: (outfitId: string) => void;
   removeFromCompare: (outfitId: string) => void;
   replaceCompareSlot: (index: number, outfitId: string) => void;
+  loadCompareOutfits: (ids?: string[]) => Promise<void>;
 
-  toggleTheme: () => void;
-  updateSettings: (partial: Partial<AppSettings>) => void;
-  updateProfile: (partial: Partial<UserProfile>) => void;
+  toggleTheme: () => Promise<void>;
+  updateUserMe: (payload: UpdateUserMePayload) => Promise<UserMeResponse>;
+  updateSettings: (partial: Partial<AppSettings>) => Promise<void>;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
-  resetPrototypeData: () => void;
 }
 
-export const useAppStore = create<AppState>((set, get) => {
-  const syncPersist = () => {
-    const s = get();
-    persistSlice({
-      selectedPersonId: s.selectedPersonId,
-      selectedGarments: s.selectedGarments,
-      customization: s.customization,
-      compareOutfitIds: s.compareOutfitIds,
-      recentTryOns: s.recentTryOns,
-      userProfile: s.userProfile,
-      settings: s.settings,
-    });
-  };
+const INITIAL_NOTIFICATIONS: NotificationItem[] = [
+  {
+    id: 'n-backend',
+    title: 'Connected to FitMirror API',
+    description: 'Profiles, garments, wardrobe pins, and outfits are synced with PostgreSQL & private S3.',
+    time: 'Active',
+    read: false,
+    type: 'info',
+  },
+  {
+    id: 'n-privacy',
+    title: 'Zero Training Policy Active',
+    description: 'Uploaded personal photos remain private and are never used for model training.',
+    time: 'Policy v1',
+    read: true,
+    type: 'wardrobe',
+  },
+];
 
-  const initialCustomGarments = wardrobeService.loadCustomGarments();
+let bootstrappedOnce = false;
+
+export const useAppStore = create<AppState>((set, get) => {
+  onSessionExpired(() => {
+    set({
+      authStatus: 'unauthenticated',
+      userMe: null,
+      authNotice: 'Your session expired or was revoked. Please sign in again.',
+      profiles: [],
+      allGarments: [],
+      wardrobeIds: [],
+      wardrobeItems: [],
+      savedOutfits: [],
+      compareOutfitsData: [],
+      activeTryOnJob: null,
+      tryOnHistory: [],
+    });
+  });
 
   return {
-    selectedPersonId: initialPersonId,
-    selectedGarments: initialGarments,
-    customization: initialCustomization,
-    wardrobeIds: wardrobeService.loadWardrobeIds(DEFAULT_WARDROBE_IDS),
-    customGarments: initialCustomGarments,
-    allGarments: [...initialCustomGarments, ...SAMPLE_GARMENTS],
-    savedOutfits: outfitService.loadSavedOutfits(DEFAULT_SAVED_OUTFITS),
-    compareOutfitIds: initialPersisted.compareOutfitIds || ['outfit-1', 'outfit-2'],
-    recentTryOns: initialPersisted.recentTryOns || [
-      {
-        id: 'rec-1',
-        personId: 'p-elena',
-        garmentIds: PREPREPARED_COMPOSITES[0].garmentIds,
-        customization: PREPREPARED_COMPOSITES[0].customization,
-        previewImage: PREPREPARED_COMPOSITES[0].previewImage,
-        timestamp: new Date(Date.now() - 1000 * 60 * 35).toISOString(),
-        label: 'Boardroom Tailored Navy',
-      },
-      {
-        id: 'rec-2',
-        personId: 'p-elena',
-        garmentIds: PREPREPARED_COMPOSITES[1].garmentIds,
-        customization: PREPREPARED_COMPOSITES[1].customization,
-        previewImage: PREPREPARED_COMPOSITES[1].previewImage,
-        timestamp: new Date(Date.now() - 1000 * 60 * 120).toISOString(),
-        label: 'Riviera Linen & Camel',
-      },
-      {
-        id: 'rec-3',
-        personId: 'p-marcus',
-        garmentIds: PREPREPARED_COMPOSITES[3].garmentIds,
-        customization: PREPREPARED_COMPOSITES[3].customization,
-        previewImage: PREPREPARED_COMPOSITES[3].previewImage,
-        timestamp: new Date(Date.now() - 1000 * 60 * 240).toISOString(),
-        label: 'Cognac Suede Heritage',
-      },
-    ],
-    notifications: DEFAULT_NOTIFICATIONS,
-    userProfile: { ...DEFAULT_PROFILE, ...(initialPersisted.userProfile || {}) },
-    settings: initialSettings,
+    authStatus: 'checking',
+    userMe: null,
+    authNotice: null,
+    lastDeletionReceipt: null,
+    globalError: null,
+    isHydrating: false,
+
+    profiles: [],
+    selectedPersonId: '',
+    selectedGarments: { upperId: null, lowerId: null, outerId: null },
+    customization: DEFAULT_CUSTOMIZATION,
+
+    allGarments: [],
+    garmentsHasMore: false,
+    garmentsNextCursor: null,
+    wardrobeIds: [],
+    wardrobeItems: [],
+
+    savedOutfits: [],
+    compareOutfitIds: [],
+    compareOutfitsData: [],
+    notifications: INITIAL_NOTIFICATIONS,
+    userProfile: DEFAULT_PROFILE,
+    settings: DEFAULT_SETTINGS,
     globalSearch: '',
 
-    tryOnResult: null,
-    isRenderingTryOn: false,
-    renderCounter: 0,
+    activeTryOnJob: null,
+    tryOnHistory: [],
+    isSubmittingTryOn: false,
+    tryOnError: null,
+
+    clearAuthNotice: () => set({ authNotice: null }),
+    clearDeletionReceipt: () => set({ lastDeletionReceipt: null }),
+    clearGlobalError: () => set({ globalError: null }),
+
+    bootstrapSession: async () => {
+      if (bootstrappedOnce && get().authStatus === 'authenticated') return;
+      bootstrappedOnce = true;
+
+      if (!hasStoredSession()) {
+        set({ authStatus: 'unauthenticated' });
+        return;
+      }
+
+      set({ authStatus: 'checking' });
+      const token = await refreshAccessTokenSingleFlight();
+      if (!token) {
+        clearAuthTokens();
+        set({ authStatus: 'unauthenticated' });
+        return;
+      }
+      await get().hydrateWorkspace();
+    },
+
+    hydrateWorkspace: async () => {
+      set({ isHydrating: true, globalError: null });
+      try {
+        const me = await usersApi.getMe();
+        const resolvedTheme = me.preferences.theme === 'dark' ? 'dark' : 'light';
+        applyThemeClass(resolvedTheme);
+
+        set({
+          authStatus: 'authenticated',
+          userMe: me,
+          userProfile: userMeToProfile(me),
+          settings: {
+            ...get().settings,
+            theme: resolvedTheme,
+            imagePrivacy: 'private_signed',
+            showPrototypeStatusLabels: me.preferences.show_ai_badges,
+          },
+        });
+
+        await Promise.all([
+          get().refreshProfiles(),
+          get().loadGarments(),
+          get().loadWardrobe(),
+          get().loadOutfits(),
+        ]);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          clearAuthTokens();
+          set({ authStatus: 'unauthenticated', userMe: null });
+        } else {
+          set({
+            globalError: err instanceof Error ? err.message : 'Failed to load workspace data.',
+          });
+        }
+      } finally {
+        set({ isHydrating: false });
+      }
+    },
+
+    login: async (email, password) => {
+      set({ authNotice: null });
+      await authApi.login({ email, password });
+      await get().hydrateWorkspace();
+    },
+
+    register: async ({ email, password, displayName, isAdultConfirmed }) => {
+      set({ authNotice: null });
+      await authApi.register({
+        email,
+        password,
+        display_name: displayName,
+        is_adult_confirmed: isAdultConfirmed,
+        accepted_terms_version: 'v1-2026-12',
+      });
+      await get().hydrateWorkspace();
+    },
+
+    logout: async (allSessions = false) => {
+      try {
+        await authApi.logout(allSessions);
+      } finally {
+        set({
+          authStatus: 'unauthenticated',
+          userMe: null,
+          profiles: [],
+          allGarments: [],
+          wardrobeIds: [],
+          wardrobeItems: [],
+          savedOutfits: [],
+          compareOutfitIds: [],
+          compareOutfitsData: [],
+          activeTryOnJob: null,
+          tryOnHistory: [],
+        });
+      }
+    },
+
+    deleteAccount: async () => {
+      const receipt = await usersApi.deleteMe();
+      set({
+        authStatus: 'unauthenticated',
+        userMe: null,
+        lastDeletionReceipt: receipt,
+        authNotice: `Account deletion initiated (request ${receipt.deletion_request_id}). Access revoked immediately; permanent storage & database purge runs within 72 hours.`,
+        profiles: [],
+        allGarments: [],
+        wardrobeIds: [],
+        wardrobeItems: [],
+        savedOutfits: [],
+        compareOutfitIds: [],
+        compareOutfitsData: [],
+        activeTryOnJob: null,
+        tryOnHistory: [],
+      });
+      return receipt;
+    },
 
     setGlobalSearch: (query) => set({ globalSearch: query }),
 
-    runSimulatedTryOn: async () => {
-      const nextCounter = get().renderCounter + 1;
-      set({ isRenderingTryOn: true, renderCounter: nextCounter });
-
-      const s = get();
-      const allGarments = s.allGarments;
-      const person =
-        SAMPLE_PEOPLE.find((p) => p.id === s.selectedPersonId) || SAMPLE_PEOPLE[0];
-      const upperGarment =
-        allGarments.find((g) => g.id === s.selectedGarments.upperId) || null;
-      const lowerGarment =
-        allGarments.find((g) => g.id === s.selectedGarments.lowerId) || null;
-      const outerGarment =
-        allGarments.find((g) => g.id === s.selectedGarments.outerId) || null;
-
-      mockTryOnService.setLatency(s.settings.simulatedLatencyMs);
-      const result = await mockTryOnService.renderOutfit({
-        person,
-        upperGarment,
-        lowerGarment,
-        outerGarment,
-        customization: s.customization,
-      });
-
-      // Ignore stale responses if user changed selection mid-flight
-      if (get().renderCounter !== nextCounter) return;
-
-      const updatedHistory = s.settings.autoSaveHistory
-        ? [
-            {
-              id: `rec-${Date.now()}`,
-              personId: person.id,
-              garmentIds: { ...s.selectedGarments },
-              customization: { ...s.customization },
-              previewImage: result.previewImage,
-              timestamp: new Date().toISOString(),
-              label:
-                [upperGarment?.name, outerGarment?.name].filter(Boolean).join(' + ') ||
-                `${person.name} Look`,
-            },
-            ...s.recentTryOns.filter((r) => r.label !== result.compositeLabel),
-          ].slice(0, 6)
-        : s.recentTryOns;
-
-      set({
-        tryOnResult: result,
-        isRenderingTryOn: false,
-        recentTryOns: updatedHistory,
-      });
-      syncPersist();
+    refreshProfiles: async () => {
+      const res = await profilesApi.list({ limit: 50, include_samples: true });
+      const mapped = res.items.map(mapProfileFromApi);
+      const currentSelected = get().selectedPersonId;
+      const nextSelected =
+        mapped.find((p) => p.id === currentSelected)?.id ||
+        mapped.find((p) => p.validationStatus === 'ready')?.id ||
+        mapped[0]?.id ||
+        '';
+      set({ profiles: mapped, selectedPersonId: nextSelected });
     },
 
-    setSelectedPerson: (personId) => {
-      set({ selectedPersonId: personId });
-      syncPersist();
-      void get().runSimulatedTryOn();
+    refreshProfileById: async (profileId) => {
+      try {
+        const res = await profilesApi.get(profileId);
+        const mapped = mapProfileFromApi(res);
+        set((state) => ({
+          profiles: state.profiles.some((p) => p.id === mapped.id)
+            ? state.profiles.map((p) => (p.id === mapped.id ? mapped : p))
+            : [mapped, ...state.profiles],
+        }));
+        return mapped;
+      } catch {
+        return null;
+      }
+    },
+
+    deletePersonalProfile: async (profileId) => {
+      const receipt = await profilesApi.delete(profileId);
+      set((state) => {
+        const remaining = state.profiles.filter((p) => p.id !== profileId);
+        return {
+          profiles: remaining,
+          selectedPersonId:
+            state.selectedPersonId === profileId ? remaining[0]?.id || '' : state.selectedPersonId,
+          lastDeletionReceipt: receipt,
+        };
+      });
+      return receipt;
+    },
+
+    setSelectedPerson: (personId) => set({ selectedPersonId: personId }),
+
+    loadGarments: async ({ append = false } = {}) => {
+      const cursor = append ? get().garmentsNextCursor || undefined : undefined;
+      const res = await garmentsApi.list({ scope: 'all', limit: 50, cursor });
+      const mapped = res.items.map(mapGarmentFromApi);
+      set((state) => {
+        const merged = append ? [...state.allGarments, ...mapped] : mapped;
+        const firstEligible = merged.find((g) => g.isTryonSupported && g.category === 'upper_body');
+        const currentUpper = state.selectedGarments.upperId;
+        const keepUpper = currentUpper && merged.some((g) => g.id === currentUpper);
+        return {
+          allGarments: merged,
+          garmentsHasMore: res.page.has_more,
+          garmentsNextCursor: res.page.next_cursor,
+          selectedGarments: keepUpper
+            ? state.selectedGarments
+            : { ...state.selectedGarments, upperId: firstEligible?.id || null },
+        };
+      });
+    },
+
+    refreshGarmentById: async (garmentId) => {
+      try {
+        const res = await garmentsApi.get(garmentId);
+        const mapped = mapGarmentFromApi(res);
+        get().upsertGarmentInState(mapped);
+        return mapped;
+      } catch {
+        return null;
+      }
+    },
+
+    upsertGarmentInState: (garment) => {
+      set((state) => {
+        const exists = state.allGarments.some((g) => g.id === garment.id);
+        return {
+          allGarments: exists
+            ? state.allGarments.map((g) => (g.id === garment.id ? garment : g))
+            : [garment, ...state.allGarments],
+        };
+      });
+    },
+
+    deleteUserGarment: async (garmentId) => {
+      const receipt = await garmentsApi.delete(garmentId);
+      set((state) => ({
+        allGarments: state.allGarments.filter((g) => g.id !== garmentId),
+        wardrobeIds: state.wardrobeIds.filter((id) => id !== garmentId),
+        wardrobeItems: state.wardrobeItems.filter((w) => w.garment_id !== garmentId),
+        selectedGarments: {
+          upperId: state.selectedGarments.upperId === garmentId ? null : state.selectedGarments.upperId,
+          lowerId: state.selectedGarments.lowerId === garmentId ? null : state.selectedGarments.lowerId,
+          outerId: state.selectedGarments.outerId === garmentId ? null : state.selectedGarments.outerId,
+        },
+        lastDeletionReceipt: receipt,
+      }));
+      return receipt;
+    },
+
+    loadWardrobe: async () => {
+      const res = await wardrobeApi.list({ limit: 100 });
+      set({
+        wardrobeItems: res.items,
+        wardrobeIds: res.items.map((item) => item.garment_id),
+      });
+    },
+
+    toggleWardrobe: async (garmentId) => {
+      const currentlyIn = get().wardrobeIds.includes(garmentId);
+      if (currentlyIn) {
+        await wardrobeApi.remove(garmentId);
+        set((state) => ({
+          wardrobeIds: state.wardrobeIds.filter((id) => id !== garmentId),
+          wardrobeItems: state.wardrobeItems.filter((w) => w.garment_id !== garmentId),
+          allGarments: state.allGarments.map((g) =>
+            g.id === garmentId ? { ...g, inWardrobe: false } : g
+          ),
+        }));
+      } else {
+        const added = await wardrobeApi.add(garmentId);
+        const mappedGarment = mapGarmentFromApi(added.garment);
+        set((state) => ({
+          wardrobeIds: state.wardrobeIds.includes(garmentId)
+            ? state.wardrobeIds
+            : [garmentId, ...state.wardrobeIds],
+          wardrobeItems: [
+            added,
+            ...state.wardrobeItems.filter((w) => w.garment_id !== garmentId),
+          ],
+          allGarments: state.allGarments.some((g) => g.id === garmentId)
+            ? state.allGarments.map((g) => (g.id === garmentId ? mappedGarment : g))
+            : [mappedGarment, ...state.allGarments],
+        }));
+      }
     },
 
     selectGarment: (garment) => {
-      const currentGarments = { ...get().selectedGarments };
-      const currentCustom = { ...get().customization };
-
-      const isOuterSubcat =
-        garment.category === 'outerwear' ||
-        garment.subcategory === 'Blazers' ||
-        garment.subcategory === 'Formal Blazers' ||
-        garment.subcategory === 'Casual Blazers' ||
-        garment.subcategory === 'Jackets';
-
-      if (garment.category === 'lower_body') {
-        currentGarments.lowerId = garment.id;
-      } else if (isOuterSubcat) {
-        currentGarments.outerId = garment.id;
-        currentCustom.layerMode =
-          garment.subcategory === 'Jackets' ? 'shirt_jacket' : 'shirt_blazer';
-      } else {
-        currentGarments.upperId = garment.id;
-      }
-
-      set({ selectedGarments: currentGarments, customization: currentCustom });
-      syncPersist();
-      void get().runSimulatedTryOn();
+      set((state) => {
+        if (garment.category === 'upper_body') {
+          return { selectedGarments: { ...state.selectedGarments, upperId: garment.id } };
+        }
+        if (garment.category === 'lower_body') {
+          return { selectedGarments: { ...state.selectedGarments, lowerId: garment.id } };
+        }
+        if (garment.category === 'outerwear') {
+          return { selectedGarments: { ...state.selectedGarments, outerId: garment.id } };
+        }
+        return state;
+      });
     },
 
     clearGarmentSlot: (slot) => {
-      const next = { ...get().selectedGarments };
-      const nextCustom = { ...get().customization };
-      if (slot === 'upper') next.upperId = null;
-      if (slot === 'lower') next.lowerId = null;
-      if (slot === 'outer') {
-        next.outerId = null;
-        nextCustom.layerMode = 'shirt_only';
-      }
-      set({ selectedGarments: next, customization: nextCustom });
-      syncPersist();
-      void get().runSimulatedTryOn();
+      set((state) => {
+        const next = { ...state.selectedGarments };
+        if (slot === 'upper') next.upperId = null;
+        if (slot === 'lower') next.lowerId = null;
+        if (slot === 'outer') next.outerId = null;
+        return { selectedGarments: next };
+      });
     },
 
     updateCustomization: (partial) => {
-      set((state) => ({
-        customization: { ...state.customization, ...partial },
-      }));
-      syncPersist();
-      void get().runSimulatedTryOn();
+      set((state) => ({ customization: { ...state.customization, ...partial } }));
     },
 
-    applyPresetLook: (personId, garmentIds, customization) => {
-      set({
-        selectedPersonId: personId,
-        selectedGarments: { ...garmentIds },
-        customization: { ...customization },
-      });
-      syncPersist();
-      void get().runSimulatedTryOn();
-    },
-
-    resetOutfit: () => {
-      const personId = get().selectedPersonId;
-      const defaultForPerson = PREPREPARED_COMPOSITES.find((c) => c.personId === personId);
-      if (defaultForPerson) {
-        set({
-          selectedGarments: { ...defaultForPerson.garmentIds },
-          customization: { ...defaultForPerson.customization },
-        });
-      } else {
-        set({
-          selectedGarments: { ...DEFAULT_SELECTED_GARMENTS },
-          customization: { ...DEFAULT_CUSTOMIZATION },
-        });
-      }
-      syncPersist();
-      void get().runSimulatedTryOn();
-    },
-
-    toggleWardrobe: (garmentId) => {
-      const current = get().wardrobeIds;
-      const next = current.includes(garmentId)
-        ? current.filter((id) => id !== garmentId)
-        : [garmentId, ...current];
-      wardrobeService.saveWardrobeIds(next);
-      set({ wardrobeIds: next });
-    },
-
-    addImportedGarment: (garment, addToWardrobe = true) => {
-      const nextCustom = [garment, ...get().customGarments];
-      wardrobeService.saveCustomGarments(nextCustom);
-      set({
-        customGarments: nextCustom,
-        allGarments: [...nextCustom, ...SAMPLE_GARMENTS],
-      });
-
-      if (addToWardrobe) {
-        const currentIds = get().wardrobeIds;
-        if (!currentIds.includes(garment.id)) {
-          const nextIds = [garment.id, ...currentIds];
-          wardrobeService.saveWardrobeIds(nextIds);
-          set({ wardrobeIds: nextIds });
-        }
-      }
-    },
-
-    saveCurrentOutfit: (name, notes) => {
+    startTryOnJob: async (options = {}) => {
       const s = get();
-      const person =
-        SAMPLE_PEOPLE.find((p) => p.id === s.selectedPersonId) || SAMPLE_PEOPLE[0];
-      const preview = s.tryOnResult?.previewImage || person.fullBodyImage;
-      const now = new Date().toISOString();
-      const newOutfit: SavedOutfit = {
-        id: `outfit-${Date.now()}`,
-        name: name.trim() || `${person.name} Custom Look`,
-        personId: s.selectedPersonId,
-        garmentIds: { ...s.selectedGarments },
-        customization: { ...s.customization },
-        previewImage: preview,
-        createdAt: now,
-        updatedAt: now,
-        isPrepreparedComposite: s.tryOnResult?.renderMode === 'preprepared_composite',
-        notes,
-      };
-      const next = [newOutfit, ...s.savedOutfits];
-      outfitService.saveOutfits(next);
-      set({ savedOutfits: next });
-      return newOutfit;
+      if (!s.selectedPersonId || !s.selectedGarments.upperId) {
+        set({
+          tryOnError: 'Select a validated personal profile and a V1-supported upper-body garment first.',
+        });
+        return null;
+      }
+      set({ isSubmittingTryOn: true, tryOnError: null });
+      try {
+        const idemKey =
+          typeof crypto !== 'undefined' && crypto.randomUUID
+            ? `ui-${crypto.randomUUID()}`
+            : `ui-${Date.now()}`;
+        const job = await tryonApi.createJob(
+          {
+            person_profile_id: s.selectedPersonId,
+            garment_id: s.selectedGarments.upperId,
+            force_regenerate: Boolean(options.forceRegenerate),
+            generation_settings: {
+              target_resolution: options.targetResolution || '768x1024',
+              provider_preference: 'default',
+            },
+          },
+          idemKey
+        );
+        set((state) => ({
+          activeTryOnJob: job,
+          tryOnHistory: [job, ...state.tryOnHistory.filter((j) => j.job_id !== job.job_id)].slice(0, 12),
+        }));
+        return job;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to start try-on job.';
+        set({ tryOnError: msg });
+        return null;
+      } finally {
+        set({ isSubmittingTryOn: false });
+      }
     },
 
-    renameSavedOutfit: (id, name) => {
-      const next = get().savedOutfits.map((o) =>
-        o.id === id ? { ...o, name, updatedAt: new Date().toISOString() } : o
-      );
-      outfitService.saveOutfits(next);
-      set({ savedOutfits: next });
+    pollTryOnJob: async (jobId) => {
+      try {
+        const job = await tryonApi.getJob(jobId);
+        set((state) => ({
+          activeTryOnJob:
+            state.activeTryOnJob?.job_id === jobId ? job : state.activeTryOnJob,
+          tryOnHistory: state.tryOnHistory.map((j) => (j.job_id === jobId ? job : j)),
+          tryOnError: job.error ? `${job.error.code}: ${job.error.message}` : null,
+        }));
+        return job;
+      } catch (err) {
+        set({ tryOnError: err instanceof Error ? err.message : 'Failed to poll job status.' });
+        return null;
+      }
     },
 
-    deleteSavedOutfit: (id) => {
-      const next = get().savedOutfits.filter((o) => o.id !== id);
-      const nextCompare = get().compareOutfitIds.filter((cid) => cid !== id);
-      outfitService.saveOutfits(next);
-      set({ savedOutfits: next, compareOutfitIds: nextCompare });
-      syncPersist();
+    regenerateTryOnJob: async (jobId) => {
+      set({ isSubmittingTryOn: true, tryOnError: null });
+      try {
+        const job = await tryonApi.regenerateJob(jobId);
+        set((state) => ({
+          activeTryOnJob: job,
+          tryOnHistory: [job, ...state.tryOnHistory.filter((j) => j.job_id !== job.job_id)].slice(0, 12),
+        }));
+        return job;
+      } catch (err) {
+        set({ tryOnError: err instanceof Error ? err.message : 'Regeneration failed.' });
+        return null;
+      } finally {
+        set({ isSubmittingTryOn: false });
+      }
+    },
+
+    cancelTryOnJob: async (jobId) => {
+      try {
+        const job = await tryonApi.cancelJob(jobId);
+        set((state) => ({
+          activeTryOnJob: state.activeTryOnJob?.job_id === jobId ? job : state.activeTryOnJob,
+          tryOnHistory: state.tryOnHistory.map((j) => (j.job_id === jobId ? job : j)),
+        }));
+        return job;
+      } catch (err) {
+        set({ tryOnError: err instanceof Error ? err.message : 'Could not cancel job.' });
+        return null;
+      }
+    },
+
+    refreshTryOnResultUrl: async (resultId) => {
+      try {
+        const fresh = await tryonApi.getResult(resultId);
+        set((state) => {
+          if (state.activeTryOnJob?.result?.id === resultId) {
+            return {
+              activeTryOnJob: {
+                ...state.activeTryOnJob,
+                result: fresh,
+              },
+            };
+          }
+          return state;
+        });
+        return fresh.preview_url.url;
+      } catch {
+        return null;
+      }
+    },
+
+    loadOutfits: async () => {
+      const res = await outfitsApi.list({ limit: 50 });
+      const mapped = res.items.map(mapOutfitFromApi);
+      set((state) => {
+        const validCompare = state.compareOutfitIds.filter((id) =>
+          mapped.some((o) => o.id === id)
+        );
+        return {
+          savedOutfits: mapped,
+          compareOutfitIds:
+            validCompare.length > 0 ? validCompare : mapped.slice(0, 3).map((o) => o.id),
+        };
+      });
+    },
+
+    refreshOutfitById: async (outfitId) => {
+      try {
+        const res = await outfitsApi.get(outfitId);
+        const mapped = mapOutfitFromApi(res);
+        set((state) => ({
+          savedOutfits: state.savedOutfits.map((o) => (o.id === outfitId ? mapped : o)),
+          compareOutfitsData: state.compareOutfitsData.map((o) =>
+            o.id === outfitId ? mapped : o
+          ),
+        }));
+        return mapped;
+      } catch {
+        return null;
+      }
+    },
+
+    saveResultAsOutfit: async (resultId, name, notes) => {
+      const saved = await outfitsApi.create({
+        name: name.trim(),
+        tryon_result_id: resultId,
+        notes: notes?.trim() || null,
+      });
+      const mapped = mapOutfitFromApi(saved);
+      set((state) => ({
+        savedOutfits: [mapped, ...state.savedOutfits.filter((o) => o.id !== mapped.id)],
+      }));
+      return mapped;
+    },
+
+    renameSavedOutfit: async (outfitId, name, notes) => {
+      const updated = await outfitsApi.update(outfitId, {
+        name: name.trim(),
+        ...(notes !== undefined ? { notes } : {}),
+      });
+      const mapped = mapOutfitFromApi(updated);
+      set((state) => ({
+        savedOutfits: state.savedOutfits.map((o) => (o.id === outfitId ? mapped : o)),
+        compareOutfitsData: state.compareOutfitsData.map((o) =>
+          o.id === outfitId ? mapped : o
+        ),
+      }));
+    },
+
+    deleteSavedOutfit: async (outfitId) => {
+      const receipt = await outfitsApi.delete(outfitId);
+      set((state) => ({
+        savedOutfits: state.savedOutfits.filter((o) => o.id !== outfitId),
+        compareOutfitIds: state.compareOutfitIds.filter((id) => id !== outfitId),
+        compareOutfitsData: state.compareOutfitsData.filter((o) => o.id !== outfitId),
+        lastDeletionReceipt: receipt,
+      }));
+      return receipt;
     },
 
     loadOutfitIntoTryOn: (outfit) => {
       set({
         selectedPersonId: outfit.personId,
-        selectedGarments: { ...outfit.garmentIds },
-        customization: { ...outfit.customization },
+        selectedGarments: outfit.garmentIds,
+        customization: outfit.customization,
       });
-      syncPersist();
-      void get().runSimulatedTryOn();
     },
 
     addToCompare: (outfitId) => {
-      const current = get().compareOutfitIds;
-      if (current.includes(outfitId)) return;
-      const next = current.length >= 3 ? [...current.slice(1), outfitId] : [...current, outfitId];
-      set({ compareOutfitIds: next });
-      syncPersist();
+      set((state) => {
+        if (state.compareOutfitIds.includes(outfitId)) return state;
+        const next = [...state.compareOutfitIds, outfitId].slice(-3);
+        return { compareOutfitIds: next };
+      });
     },
 
     removeFromCompare: (outfitId) => {
-      set({
-        compareOutfitIds: get().compareOutfitIds.filter((id) => id !== outfitId),
-      });
-      syncPersist();
+      set((state) => ({
+        compareOutfitIds: state.compareOutfitIds.filter((id) => id !== outfitId),
+        compareOutfitsData: state.compareOutfitsData.filter((o) => o.id !== outfitId),
+      }));
     },
 
     replaceCompareSlot: (index, outfitId) => {
-      const next = [...get().compareOutfitIds];
-      next[index] = outfitId;
-      set({ compareOutfitIds: Array.from(new Set(next)) });
-      syncPersist();
+      set((state) => {
+        const next = [...state.compareOutfitIds];
+        const existingIdx = next.indexOf(outfitId);
+        if (existingIdx !== -1 && existingIdx !== index) {
+          const temp = next[index];
+          next[index] = outfitId;
+          next[existingIdx] = temp;
+        } else {
+          next[index] = outfitId;
+        }
+        return { compareOutfitIds: next };
+      });
     },
 
-    toggleTheme: () => {
+    loadCompareOutfits: async (ids) => {
+      const targetIds = (ids ?? get().compareOutfitIds).slice(0, 3);
+      if (targetIds.length === 0) {
+        set({ compareOutfitsData: [] });
+        return;
+      }
+      const res = await outfitsApi.compare(targetIds);
+      set({ compareOutfitsData: res.items.map(mapOutfitFromApi) });
+    },
+
+    toggleTheme: async () => {
       const nextTheme = get().settings.theme === 'light' ? 'dark' : 'light';
       applyThemeClass(nextTheme);
-      set((state) => ({
-        settings: { ...state.settings, theme: nextTheme },
-      }));
-      syncPersist();
-    },
-
-    updateSettings: (partial) => {
-      const nextSettings = { ...get().settings, ...partial };
-      if (partial.theme) applyThemeClass(partial.theme);
-      if (partial.simulatedLatencyMs !== undefined) {
-        mockTryOnService.setLatency(partial.simulatedLatencyMs);
+      set((state) => ({ settings: { ...state.settings, theme: nextTheme } }));
+      if (get().authStatus === 'authenticated') {
+        try {
+          await get().updateUserMe({ preferences: { theme: nextTheme } });
+        } catch {
+          // Non-fatal UI theme fallback
+        }
       }
-      set({ settings: nextSettings });
-      syncPersist();
     },
 
-    updateProfile: (partial) => {
+    updateUserMe: async (payload) => {
+      const updated = await usersApi.patchMe(payload);
+      const nextTheme = updated.preferences.theme === 'dark' ? 'dark' : 'light';
+      applyThemeClass(nextTheme);
       set((state) => ({
-        userProfile: { ...state.userProfile, ...partial },
+        userMe: updated,
+        userProfile: userMeToProfile(updated),
+        settings: {
+          ...state.settings,
+          theme: nextTheme,
+          showPrototypeStatusLabels: updated.preferences.show_ai_badges,
+        },
       }));
-      syncPersist();
+      return updated;
+    },
+
+    updateSettings: async (partial) => {
+      const next = { ...get().settings, ...partial };
+      if (partial.theme) applyThemeClass(partial.theme);
+      set({ settings: next });
+      if (get().authStatus === 'authenticated') {
+        await get().updateUserMe({
+          preferences: {
+            ...(partial.theme ? { theme: partial.theme } : {}),
+            ...(partial.showPrototypeStatusLabels !== undefined
+              ? { show_ai_badges: partial.showPrototypeStatusLabels }
+              : {}),
+            image_privacy_mode: 'private_signed',
+          },
+        });
+      }
     },
 
     markNotificationRead: (id) => {
       set((state) => ({
-        notifications: state.notifications.map((n) =>
-          n.id === id ? { ...n, read: true } : n
-        ),
+        notifications: state.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)),
       }));
     },
 
@@ -510,28 +824,6 @@ export const useAppStore = create<AppState>((set, get) => {
       set((state) => ({
         notifications: state.notifications.map((n) => ({ ...n, read: true })),
       }));
-    },
-
-    resetPrototypeData: () => {
-      localStorage.removeItem(STATE_KEY);
-      wardrobeService.saveWardrobeIds(DEFAULT_WARDROBE_IDS);
-      wardrobeService.saveCustomGarments([]);
-      outfitService.saveOutfits(DEFAULT_SAVED_OUTFITS);
-      applyThemeClass('light');
-      mockTryOnService.setLatency(DEFAULT_SETTINGS.simulatedLatencyMs);
-      set({
-        selectedPersonId: SAMPLE_PEOPLE[0].id,
-        selectedGarments: { ...DEFAULT_SELECTED_GARMENTS },
-        customization: { ...DEFAULT_CUSTOMIZATION },
-        wardrobeIds: DEFAULT_WARDROBE_IDS,
-        customGarments: [],
-        allGarments: [...SAMPLE_GARMENTS],
-        savedOutfits: DEFAULT_SAVED_OUTFITS,
-        compareOutfitIds: ['outfit-1', 'outfit-2'],
-        userProfile: DEFAULT_PROFILE,
-        settings: DEFAULT_SETTINGS,
-      });
-      void get().runSimulatedTryOn();
     },
   };
 });

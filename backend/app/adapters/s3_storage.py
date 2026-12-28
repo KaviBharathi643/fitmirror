@@ -141,6 +141,31 @@ class S3StorageAdapter:
                         "s3_lifecycle_rule_skipped",
                         error_code=self._client_error_code(exc),
                     )
+
+                try:
+                    cors_origins = list(dict.fromkeys(self._settings.cors_origins)) or [
+                        "http://localhost:5173",
+                        "http://127.0.0.1:5173",
+                    ]
+                    await client.put_bucket_cors(
+                        Bucket=self._bucket,
+                        CORSConfiguration={
+                            "CORSRules": [
+                                {
+                                    "AllowedHeaders": ["*"],
+                                    "AllowedMethods": ["GET", "PUT", "HEAD"],
+                                    "AllowedOrigins": cors_origins[:100],
+                                    "ExposeHeaders": ["ETag", "x-amz-checksum-sha256"],
+                                    "MaxAgeSeconds": 3600,
+                                }
+                            ]
+                        },
+                    )
+                except ClientError as exc:
+                    logger.warning(
+                        "s3_cors_rule_skipped",
+                        error_code=self._client_error_code(exc),
+                    )
         except (ClientError, BotoCoreError, OSError) as exc:
             logger.error("s3_ensure_bucket_failed", error_type=type(exc).__name__)
             raise ObjectStorageError(

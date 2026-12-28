@@ -31,6 +31,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     db_engine = build_async_engine(settings)
     redis_client = build_redis_client(settings)
     storage = S3StorageAdapter(settings)
+    if settings.app_env == "development":
+        try:
+            await storage.ensure_bucket_exists()
+        except Exception as exc:
+            structlog.get_logger(__name__).warning(
+                "s3_startup_bucket_ensure_failed",
+                error=str(exc),
+            )
     dispatcher = TaskiqJobDispatcher(redis_client=redis_client, settings=settings)
     await dispatcher.startup()
 

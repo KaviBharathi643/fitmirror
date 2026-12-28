@@ -2,43 +2,31 @@ import {
   BookmarkPlus,
   Columns3,
   Layers,
+  Lock,
   Shirt,
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
-import {
-  BlazerStateSetting,
-  Garment,
-  LayerModeSetting,
-  OutfitCustomization,
-  PersonModel,
-  ShirtSleeveSetting,
-  ShirtTuckSetting,
-  TrouserStyleSetting,
-} from '@/types';
+import { Garment, PersonModel } from '@/types';
 import { formatCurrency } from '@/utils/format';
-import { PrototypeBadge } from '@/components/common/PrototypeBadge';
 import { ImageWithFallback } from '@/components/common/ImageWithFallback';
 
 interface TryOnControlsPanelProps {
-  person: PersonModel;
+  person: PersonModel | null;
   upperGarment: Garment | null;
   lowerGarment: Garment | null;
   outerGarment: Garment | null;
-  customization: OutfitCustomization;
-  onUpdateCustomization: (partial: Partial<OutfitCustomization>) => void;
+  hasSaveableResult: boolean;
   onClearSlot: (slot: 'upper' | 'lower' | 'outer') => void;
   onOpenSaveModal: () => void;
   onAddAndCompare: () => void;
 }
 
-const TROUSER_COLOR_SWATCHES = [
-  { label: 'Original', value: null, hex: 'transparent' },
-  { label: 'Charcoal', value: '#334155', hex: '#334155' },
-  { label: 'Midnight', value: '#18181B', hex: '#18181B' },
-  { label: 'Camel', value: '#C8B08E', hex: '#C8B08E' },
-  { label: 'Olive', value: '#4B5842', hex: '#4B5842' },
-  { label: 'Stone', value: '#D8D4CC', hex: '#D8D4CC' },
+const DEFERRED_CONTROLS = [
+  { group: 'Layering Mode', items: ['Shirt Only', 'Shirt + Blazer', 'Shirt + Jacket'] },
+  { group: 'Shirt Sleeves & Tucking', items: ['Full / Half / Folded', 'Tucked / Untucked'] },
+  { group: 'Blazers & Outerwear State', items: ['Open', 'Closed', 'Buttoned'] },
+  { group: 'Trousers & Bottoms', items: ['Tailored Fit', 'Chinos / Denim Swap'] },
 ];
 
 export function TryOnControlsPanel({
@@ -46,57 +34,47 @@ export function TryOnControlsPanel({
   upperGarment,
   lowerGarment,
   outerGarment,
-  customization,
-  onUpdateCustomization,
+  hasSaveableResult,
   onClearSlot,
   onOpenSaveModal,
   onAddAndCompare,
 }: TryOnControlsPanelProps) {
-  const showOuter = customization.layerMode !== 'shirt_only' && outerGarment;
-  const totalLookPrice =
-    (upperGarment?.price || 0) +
-    (lowerGarment?.price || 0) +
-    (showOuter ? outerGarment?.price || 0 : 0);
-
   return (
     <div className="flex h-full flex-col gap-4">
-      {/* Current Outfit Summary */}
+      {/* Current V1 Outfit Selection */}
       <div className="rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Layers className="h-4 w-4 text-violet-600 dark:text-violet-400" />
             <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-              Current Outfit
+              Selected Outfit Inputs
             </h3>
           </div>
-          <span className="text-sm font-bold text-neutral-900 dark:text-neutral-100">
-            {formatCurrency(totalLookPrice)}
-          </span>
+          {upperGarment && (
+            <span className="text-sm font-bold text-neutral-900 dark:text-neutral-100">
+              {formatCurrency(upperGarment.price)}
+            </span>
+          )}
         </div>
         <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-          Model: <strong className="font-medium text-neutral-700 dark:text-neutral-200">{person.name}</strong>
+          Profile:{' '}
+          <strong className="font-medium text-neutral-700 dark:text-neutral-200">
+            {person ? person.name : 'None selected'}
+          </strong>
         </p>
 
-        {/* Selected Garments Slots */}
+        {/* Slots */}
         <div className="mt-3 space-y-2">
           {[
-            { slot: 'upper' as const, label: 'Upper Body', item: upperGarment },
-            { slot: 'lower' as const, label: 'Lower Body', item: lowerGarment },
-            {
-              slot: 'outer' as const,
-              label:
-                customization.layerMode === 'shirt_only'
-                  ? 'Outerwear (Hidden by Layer Mode)'
-                  : 'Outerwear',
-              item: outerGarment,
-              muted: customization.layerMode === 'shirt_only',
-            },
-          ].map(({ slot, label, item, muted }) => (
+            { slot: 'upper' as const, label: 'Upper Body (V1 Active)', item: upperGarment, deferred: false },
+            { slot: 'lower' as const, label: 'Lower Body (Coming Post-V1)', item: lowerGarment, deferred: true },
+            { slot: 'outer' as const, label: 'Outerwear (Coming Post-V1)', item: outerGarment, deferred: true },
+          ].map(({ slot, label, item, deferred }) => (
             <div
               key={slot}
               className={`flex items-center justify-between gap-2.5 rounded-xl border p-2 ${
-                muted
-                  ? 'border-dashed border-neutral-200 bg-neutral-50/60 opacity-60 dark:border-neutral-800 dark:bg-neutral-900/40'
+                deferred
+                  ? 'border-dashed border-neutral-200 bg-neutral-50/50 opacity-75 dark:border-neutral-800 dark:bg-neutral-900/40'
                   : 'border-neutral-100 bg-neutral-50/70 dark:border-neutral-800 dark:bg-neutral-800/40'
               }`}
             >
@@ -134,7 +112,9 @@ export function TryOnControlsPanel({
                 </>
               ) : (
                 <div className="flex w-full items-center justify-between px-1 py-1.5">
-                  <span className="text-xs text-neutral-400">No {label.toLowerCase()} selected</span>
+                  <span className="text-xs text-neutral-400">
+                    {deferred ? label : 'No upper-body top selected'}
+                  </span>
                   <Shirt className="h-3.5 w-3.5 text-neutral-300 dark:text-neutral-600" />
                 </div>
               )}
@@ -142,205 +122,83 @@ export function TryOnControlsPanel({
           ))}
         </div>
 
-        {/* Actions */}
+        {/* Save & Compare Actions */}
         <div className="mt-4 grid grid-cols-2 gap-2">
           <button
             type="button"
+            disabled={!hasSaveableResult}
             onClick={onOpenSaveModal}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-3 py-2.5 text-xs font-semibold text-white transition hover:bg-violet-700"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-3 py-2.5 text-xs font-semibold text-white transition hover:bg-violet-700 disabled:opacity-50"
           >
             <BookmarkPlus className="h-3.5 w-3.5" />
             Save Outfit
           </button>
           <button
             type="button"
+            disabled={!hasSaveableResult}
             onClick={onAddAndCompare}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-neutral-200 bg-white px-3 py-2.5 text-xs font-semibold text-neutral-800 transition hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-neutral-200 bg-white px-3 py-2.5 text-xs font-semibold text-neutral-800 transition hover:bg-neutral-50 disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
           >
             <Columns3 className="h-3.5 w-3.5" />
-            Compare
+            Save &amp; Compare
           </button>
         </div>
+        {!hasSaveableResult && (
+          <p className="mt-2 text-center text-[11px] text-neutral-400">
+            Generate a succeeded AI try-on preview first to save or compare.
+          </p>
+        )}
       </div>
 
-      {/* Interactive Customization Controls */}
+      {/* Deferred Post-V1 Customization Controls */}
       <div className="rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
-        <div className="mb-3 flex items-center justify-between">
+        <div className="mb-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <SlidersHorizontal className="h-4 w-4 text-violet-600 dark:text-violet-400" />
+            <SlidersHorizontal className="h-4 w-4 text-neutral-400" />
             <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-              Fit &amp; Styling Controls
+              Advanced Styling Controls
             </h3>
           </div>
-          <PrototypeBadge type="ai_preview" />
+          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+            <Lock className="h-2.5 w-2.5" />
+            Coming Post-V1
+          </span>
         </div>
 
-        <div className="space-y-4">
-          {/* Layering Mode */}
-          <div>
-            <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-              Layering Mode
-            </label>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(
-                [
-                  { id: 'shirt_only', label: 'Shirt Only' },
-                  { id: 'shirt_blazer', label: 'Shirt + Blazer' },
-                  { id: 'shirt_jacket', label: 'Shirt + Jacket' },
-                ] as Array<{ id: LayerModeSetting; label: string }>
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onUpdateCustomization({ layerMode: opt.id })}
-                  className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
-                    customization.layerMode === opt.id
-                      ? 'border-violet-600 bg-violet-600 text-white'
-                      : 'border-neutral-200 bg-neutral-50 text-neutral-700 hover:border-neutral-300 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
+        <p className="mb-3 text-xs text-neutral-500 dark:text-neutral-400">
+          V1 focuses strictly on reliable upper-body try-on accuracy. Sleeves, tucking, blazers, trousers,
+          and multi-garment layering unlock in Post-V1 releases.
+        </p>
 
-          {/* Shirt Controls */}
-          <div className="border-t border-neutral-100 pt-3 dark:border-neutral-800">
-            <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-              Shirt Sleeves &amp; Tuck
-            </label>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(
-                [
-                  { id: 'full', label: 'Full' },
-                  { id: 'half', label: 'Half' },
-                  { id: 'folded', label: 'Folded' },
-                ] as Array<{ id: ShirtSleeveSetting; label: string }>
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onUpdateCustomization({ shirtSleeve: opt.id })}
-                  className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
-                    customization.shirtSleeve === opt.id
-                      ? 'border-violet-600 bg-violet-50 text-violet-700 dark:border-violet-500 dark:bg-violet-950/40 dark:text-violet-300'
-                      : 'border-neutral-200 text-neutral-600 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="mt-2 grid grid-cols-2 gap-1.5">
-              {(
-                [
-                  { id: 'tucked', label: 'Tucked' },
-                  { id: 'untucked', label: 'Untucked' },
-                ] as Array<{ id: ShirtTuckSetting; label: string }>
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onUpdateCustomization({ shirtTuck: opt.id })}
-                  className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
-                    customization.shirtTuck === opt.id
-                      ? 'border-violet-600 bg-violet-50 text-violet-700 dark:border-violet-500 dark:bg-violet-950/40 dark:text-violet-300'
-                      : 'border-neutral-200 text-neutral-600 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Blazer / Outerwear State */}
-          <div className="border-t border-neutral-100 pt-3 dark:border-neutral-800">
-            <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-              Blazer / Outerwear State
-            </label>
-            <div className="grid grid-cols-2 gap-1.5">
-              {(
-                [
-                  { id: 'open', label: 'Open' },
-                  { id: 'closed', label: 'Closed' },
-                  { id: 'buttoned', label: 'Buttoned' },
-                  { id: 'unbuttoned', label: 'Unbuttoned' },
-                ] as Array<{ id: BlazerStateSetting; label: string }>
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onUpdateCustomization({ blazerState: opt.id })}
-                  className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
-                    customization.blazerState === opt.id
-                      ? 'border-violet-600 bg-violet-50 text-violet-700 dark:border-violet-500 dark:bg-violet-950/40 dark:text-violet-300'
-                      : 'border-neutral-200 text-neutral-600 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Trousers Controls */}
-          <div className="border-t border-neutral-100 pt-3 dark:border-neutral-800">
-            <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-              Trousers Silhouette &amp; Tone
-            </label>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(
-                [
-                  { id: 'tailored', label: 'Tailored' },
-                  { id: 'slim', label: 'Slim' },
-                  { id: 'relaxed', label: 'Relaxed' },
-                ] as Array<{ id: TrouserStyleSetting; label: string }>
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onUpdateCustomization({ trouserStyle: opt.id })}
-                  className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
-                    customization.trouserStyle === opt.id
-                      ? 'border-violet-600 bg-violet-50 text-violet-700 dark:border-violet-500 dark:bg-violet-950/40 dark:text-violet-300'
-                      : 'border-neutral-200 text-neutral-600 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="mt-2.5 flex flex-wrap items-center gap-2">
-              {TROUSER_COLOR_SWATCHES.map((swatch) => {
-                const isActive = customization.trouserColorOverride === swatch.value;
-                return (
+        <div className="space-y-3 opacity-60">
+          {DEFERRED_CONTROLS.map((section) => (
+            <div
+              key={section.group}
+              className="border-t border-neutral-100 pt-2.5 first:border-t-0 first:pt-0 dark:border-neutral-800"
+            >
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
+                  {section.group}
+                </span>
+                <span className="text-[10px] font-medium text-amber-700 dark:text-amber-400">
+                  Coming Post-V1
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {section.items.map((lbl) => (
                   <button
-                    key={swatch.label}
+                    key={lbl}
                     type="button"
-                    onClick={() => onUpdateCustomization({ trouserColorOverride: swatch.value })}
-                    title={`Trouser tone: ${swatch.label}`}
-                    className={`flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] transition ${
-                      isActive
-                        ? 'border-violet-600 bg-violet-50 font-semibold text-violet-700 dark:border-violet-500 dark:bg-violet-950/40 dark:text-violet-300'
-                        : 'border-neutral-200 text-neutral-600 hover:border-neutral-300 dark:border-neutral-700 dark:text-neutral-400'
-                    }`}
+                    disabled
+                    aria-disabled="true"
+                    className="cursor-not-allowed rounded-lg border border-neutral-200 bg-neutral-100 px-2.5 py-1 text-[11px] font-medium text-neutral-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400"
                   >
-                    {swatch.value && (
-                      <span
-                        className="h-2.5 w-2.5 rounded-full border border-black/20"
-                        style={{ backgroundColor: swatch.hex }}
-                      />
-                    )}
-                    <span>{swatch.label}</span>
+                    {lbl}
                   </button>
-                );
-              })}
+                ))}
+              </div>
             </div>
-          </div>
+          ))}
         </div>
       </div>
     </div>

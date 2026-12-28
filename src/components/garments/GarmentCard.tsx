@@ -1,4 +1,4 @@
-import { Bookmark, Check, Eye, Sparkles } from 'lucide-react';
+import { Bookmark, Check, Eye } from 'lucide-react';
 import { Garment } from '@/types';
 import { formatCurrency } from '@/utils/format';
 import { ImageWithFallback } from '@/components/common/ImageWithFallback';
@@ -11,6 +11,38 @@ interface GarmentCardProps {
   onSelect?: (garment: Garment) => void;
   onToggleWardrobe?: (garmentId: string) => void;
   onViewDetails?: (garment: Garment) => void;
+  onRefreshImage?: (garmentId: string) => Promise<string | null>;
+}
+
+function getEligibilityBadge(garment: Garment): { label: string; cls: string } {
+  if (garment.extractionStatus === 'rejected') {
+    return {
+      label: 'Rejected',
+      cls: 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300',
+    };
+  }
+  if (garment.extractionStatus === 'processing') {
+    return {
+      label: 'Processing',
+      cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300',
+    };
+  }
+  if (garment.extractionStatus === 'needs_confirmation') {
+    return {
+      label: 'Confirm Metadata',
+      cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300',
+    };
+  }
+  if (garment.isTryonSupported) {
+    return {
+      label: 'V1 Try-On Eligible',
+      cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300',
+    };
+  }
+  return {
+    label: 'Unavailable for virtual try-on',
+    cls: 'bg-neutral-200/80 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300',
+  };
 }
 
 export function GarmentCard({
@@ -21,7 +53,10 @@ export function GarmentCard({
   onSelect,
   onToggleWardrobe,
   onViewDetails,
+  onRefreshImage,
 }: GarmentCardProps) {
+  const eligibility = getEligibilityBadge(garment);
+
   if (compact) {
     return (
       <div
@@ -36,6 +71,7 @@ export function GarmentCard({
           <ImageWithFallback
             src={garment.image}
             alt={garment.name}
+            onRefreshSrc={onRefreshImage ? () => onRefreshImage(garment.id) : undefined}
             className="h-full w-full object-contain p-1"
           />
           {isSelected && (
@@ -58,11 +94,11 @@ export function GarmentCard({
           </h4>
           <div className="mt-1 flex items-center gap-1.5">
             <span
-              className="inline-block h-2.5 w-2.5 rounded-full border border-black/15"
+              className="inline-block h-2.5 w-2.5 shrink-0 rounded-full border border-black/15"
               style={{ backgroundColor: garment.colorHex }}
             />
             <span className="truncate text-[11px] text-neutral-500 dark:text-neutral-400">
-              {garment.color} · {garment.subcategory}
+              {garment.isTryonSupported ? 'V1 Ready' : 'Post-V1'} · {garment.subcategory}
             </span>
           </div>
         </div>
@@ -95,13 +131,14 @@ export function GarmentCard({
         <ImageWithFallback
           src={garment.image}
           alt={garment.name}
+          onRefreshSrc={onRefreshImage ? () => onRefreshImage(garment.id) : undefined}
           className="h-full w-full object-contain p-4 transition duration-300 group-hover:scale-[1.03]"
         />
-        <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1">
+        <div className="absolute top-2.5 left-2.5 flex max-w-[75%] flex-wrap gap-1">
           <span className="rounded-full bg-white/90 px-2.5 py-0.5 text-[11px] font-medium text-neutral-700 shadow-xs backdrop-blur-xs dark:bg-neutral-900/90 dark:text-neutral-200">
             {garment.subcategory}
           </span>
-          {garment.isImported && (
+          {garment.isImported && garment.source && (
             <span className="rounded-full bg-violet-600 px-2 py-0.5 text-[10px] font-semibold text-white">
               {garment.source}
             </span>
@@ -141,31 +178,38 @@ export function GarmentCard({
             className="inline-block h-3 w-3 rounded-full border border-black/15"
             style={{ backgroundColor: garment.colorHex }}
           />
-          <span>{garment.color}</span>
+          <span className="truncate">{garment.color}</span>
           <span>·</span>
-          <span>{garment.styleType}</span>
+          <span className="truncate">{garment.fit}</span>
         </div>
 
-        <div className="mt-4 flex items-center gap-2 pt-1">
+        <div className="mt-2.5">
+          <span
+            className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${eligibility.cls}`}
+          >
+            {eligibility.label}
+          </span>
+        </div>
+
+        <div className="mt-auto flex items-center gap-2 pt-3.5">
           {onSelect && (
             <button
               type="button"
               onClick={() => onSelect(garment)}
-              className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${
+              className={`flex-1 rounded-xl px-3 py-2 text-xs font-semibold transition ${
                 isSelected
-                  ? 'bg-violet-600 text-white hover:bg-violet-700'
-                  : 'bg-neutral-900 text-white hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-white'
+                  ? 'bg-violet-600 text-white'
+                  : 'bg-neutral-900 text-white hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-200'
               }`}
             >
-              {isSelected ? <Check className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />}
-              {isSelected ? 'Selected' : 'Try On'}
+              {isSelected ? 'Selected' : garment.isTryonSupported ? 'Try On' : 'Inspect'}
             </button>
           )}
           {onViewDetails && (
             <button
               type="button"
               onClick={() => onViewDetails(garment)}
-              className="inline-flex items-center justify-center rounded-xl border border-neutral-200 px-3 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
+              className="rounded-xl border border-neutral-200 px-3 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
             >
               Details
             </button>

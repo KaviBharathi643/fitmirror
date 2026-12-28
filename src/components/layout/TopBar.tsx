@@ -11,6 +11,8 @@ import {
   Settings,
   PlusCircle,
   CheckCheck,
+  LogOut,
+  ShieldOff,
 } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 
@@ -29,6 +31,7 @@ export function TopBar({ pageTitle, onOpenMobileSidebar }: TopBarProps) {
   const markAllNotificationsRead = useAppStore((s) => s.markAllNotificationsRead);
   const globalSearch = useAppStore((s) => s.globalSearch);
   const setGlobalSearch = useAppStore((s) => s.setGlobalSearch);
+  const logout = useAppStore((s) => s.logout);
 
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -134,7 +137,7 @@ export function TopBar({ pageTitle, onOpenMobileSidebar }: TopBarProps) {
             <div className="absolute right-0 mt-2 w-80 rounded-2xl border border-neutral-200 bg-white p-3 shadow-lg dark:border-neutral-800 dark:bg-neutral-900">
               <div className="mb-2 flex items-center justify-between px-1">
                 <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500">
-                  Notifications (Prototype)
+                  Notifications
                 </span>
                 {unreadCount > 0 && (
                   <button
@@ -227,6 +230,27 @@ export function TopBar({ pageTitle, onOpenMobileSidebar }: TopBarProps) {
                 >
                   <Settings className="h-4 w-4" /> Settings
                 </Link>
+                <div className="my-1 border-t border-neutral-100 dark:border-neutral-800" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileOpen(false);
+                    void logout(false);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                >
+                  <LogOut className="h-4 w-4" /> Sign Out
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileOpen(false);
+                    void logout(true);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/30"
+                >
+                  <ShieldOff className="h-4 w-4" /> Sign Out All Devices
+                </button>
               </div>
             </div>
           )}

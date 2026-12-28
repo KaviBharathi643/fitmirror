@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Columns3, Layers, Sparkles } from 'lucide-react';
-import { SavedOutfit } from '@/types';
+import { Garment, SavedOutfit } from '@/types';
 import { useAppStore } from '@/store/useAppStore';
-import { SAMPLE_PEOPLE } from '@/data/samplePeople';
 import { OutfitCard } from '@/components/outfits/OutfitCard';
 import { EmptyState } from '@/components/common/EmptyState';
 import { Modal } from '@/components/common/Modal';
@@ -11,22 +10,52 @@ import { Modal } from '@/components/common/Modal';
 export function SavedOutfitsPage() {
   const navigate = useNavigate();
   const savedOutfits = useAppStore((s) => s.savedOutfits);
+  const profiles = useAppStore((s) => s.profiles);
   const allGarments = useAppStore((s) => s.allGarments);
   const compareOutfitIds = useAppStore((s) => s.compareOutfitIds);
   const loadOutfitIntoTryOn = useAppStore((s) => s.loadOutfitIntoTryOn);
   const renameSavedOutfit = useAppStore((s) => s.renameSavedOutfit);
   const deleteSavedOutfit = useAppStore((s) => s.deleteSavedOutfit);
+  const refreshOutfitById = useAppStore((s) => s.refreshOutfitById);
   const addToCompare = useAppStore((s) => s.addToCompare);
   const removeFromCompare = useAppStore((s) => s.removeFromCompare);
 
   const [renamingOutfit, setRenamingOutfit] = useState<SavedOutfit | null>(null);
   const [newName, setNewName] = useState('');
+  const [newNotes, setNewNotes] = useState('');
+  const [savingRename, setSavingRename] = useState(false);
 
-  const getGarmentsForOutfit = (outfit: SavedOutfit) => {
+  const [deletingOutfit, setDeletingOutfit] = useState<SavedOutfit | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  const getGarmentsForOutfit = (outfit: SavedOutfit): Garment[] => {
     const ids = [outfit.garmentIds.upperId, outfit.garmentIds.lowerId, outfit.garmentIds.outerId].filter(
       Boolean
     ) as string[];
-    return ids.map((id) => allGarments.find((g) => g.id === id)).filter(Boolean) as typeof allGarments;
+    const live = ids.map((id) => allGarments.find((g) => g.id === id)).filter(Boolean) as Garment[];
+    if (live.length > 0) return live;
+
+    // Fallback to persisted outfit_items snapshot if garment was later deleted
+    return (outfit.garmentSlots || []).map((slot, idx) => {
+      const snap = slot.snapshot || {};
+      return {
+        id: slot.garment_id || `snap-${idx}`,
+        name: String(snap.name || 'Saved Garment'),
+        category: (snap.category as Garment['category']) || 'upper_body',
+        subcategory: String(snap.subcategory || 'Top'),
+        image: '',
+        color: String(snap.color || 'Neutral'),
+        colorHex: String(snap.color_hex || '#64748B'),
+        pattern: String(snap.pattern || 'Solid'),
+        sleeveType: String(snap.sleeve_type || 'Full Sleeve'),
+        styleType: String(snap.style_type || 'Smart Casual'),
+        price: snap.price_inr ? Number.parseFloat(String(snap.price_inr)) || 0 : 0,
+        brand: String(snap.brand || 'FitMirror'),
+        material: 'Fabric',
+        fit: String(snap.fit_type || 'Regular'),
+        description: '',
+      };
+    });
   };
 
   const handleReopen = (outfit: SavedOutfit) => {
@@ -45,14 +74,30 @@ export function SavedOutfitsPage() {
   const openRenameModal = (outfit: SavedOutfit) => {
     setRenamingOutfit(outfit);
     setNewName(outfit.name);
+    setNewNotes(outfit.notes || '');
   };
 
-  const handleSaveRename = (e: React.FormEvent) => {
+  const handleSaveRename = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (renamingOutfit && newName.trim()) {
-      renameSavedOutfit(renamingOutfit.id, newName.trim());
+    if (!renamingOutfit || !newName.trim()) return;
+    setSavingRename(true);
+    try {
+      await renameSavedOutfit(renamingOutfit.id, newName.trim(), newNotes.trim() || null);
+      setRenamingOutfit(null);
+    } finally {
+      setSavingRename(false);
     }
-    setRenamingOutfit(null);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletingOutfit) return;
+    setIsDeleting(true);
+    try {
+      await deleteSavedOutfit(deletingOutfit.id);
+      setDeletingOutfit(null);
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   return (
@@ -63,7 +108,8 @@ export function SavedOutfitsPage() {
             Saved Outfits ({savedOutfits.length})
           </h2>
           <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-            Reopen saved combinations directly inside the Virtual Try-On workspace, rename looks, or queue up to 3 outfits for comparison.
+            Permanently promoted try-on combinations stored in private S3. Reopen, rename, delete, or select
+            up to 3 looks to compare side by side.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -88,7 +134,7 @@ export function SavedOutfitsPage() {
         <EmptyState
           icon={Layers}
           title="No saved outfits yet"
-          description="Style a look in the Virtual Try-On workspace and click Save Outfit to store it here."
+          description="Generate a look in the Virtual Try-On workspace and click Save Outfit to store it permanently."
           action={
             <Link
               to="/try-on"
@@ -104,23 +150,28 @@ export function SavedOutfitsPage() {
             <OutfitCard
               key={outfit.id}
               outfit={outfit}
-              person={SAMPLE_PEOPLE.find((p) => p.id === outfit.personId)}
+              person={profiles.find((p) => p.id === outfit.personId)}
               garments={getGarmentsForOutfit(outfit)}
               isCompared={compareOutfitIds.includes(outfit.id)}
               onReopen={handleReopen}
               onRename={openRenameModal}
-              onDelete={deleteSavedOutfit}
+              onDelete={setDeletingOutfit}
               onToggleCompare={handleToggleCompare}
+              onRefreshImage={async (id) => {
+                const fresh = await refreshOutfitById(id);
+                return fresh?.previewImage || null;
+              }}
             />
           ))}
         </div>
       )}
 
+      {/* Rename Modal */}
       <Modal
         open={Boolean(renamingOutfit)}
-        onClose={() => setRenamingOutfit(null)}
-        title="Rename Saved Outfit"
-        subtitle="Update the label for this look in LocalStorage."
+        onClose={() => !savingRename && setRenamingOutfit(null)}
+        title="Edit Saved Outfit"
+        subtitle="Update outfit name and styling notes."
         maxWidthClass="max-w-md"
       >
         <form onSubmit={handleSaveRename} className="space-y-4">
@@ -130,7 +181,14 @@ export function SavedOutfitsPage() {
             onChange={(e) => setNewName(e.target.value)}
             autoFocus
             required
-            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 text-sm text-neutral-900 focus:border-violet-500 focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
+            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 text-sm text-neutral-900 focus:border-violet-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
+          />
+          <textarea
+            rows={2}
+            value={newNotes}
+            onChange={(e) => setNewNotes(e.target.value)}
+            placeholder="Notes (optional)"
+            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 text-sm text-neutral-900 focus:border-violet-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
           />
           <div className="flex justify-end gap-2">
             <button
@@ -142,12 +200,47 @@ export function SavedOutfitsPage() {
             </button>
             <button
               type="submit"
-              className="rounded-xl bg-violet-600 px-4 py-2 text-xs font-semibold text-white hover:bg-violet-700"
+              disabled={savingRename}
+              className="rounded-xl bg-violet-600 px-4 py-2 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
             >
-              Save Name
+              {savingRename ? 'Saving...' : 'Save Changes'}
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Delete Outfit Confirmation Modal */}
+      <Modal
+        open={Boolean(deletingOutfit)}
+        onClose={() => !isDeleting && setDeletingOutfit(null)}
+        title="Delete Saved Outfit"
+        subtitle="Immediate access revocation + 72h permanent storage purge."
+        maxWidthClass="max-w-sm"
+      >
+        <div className="space-y-4">
+          <p className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
+            Delete <strong>{deletingOutfit?.name}</strong>? Access is revoked immediately and the saved render
+            is permanently removed from S3 and PostgreSQL within 72 hours.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={isDeleting}
+              onClick={() => setDeletingOutfit(null)}
+              className="rounded-xl border border-neutral-200 px-4 py-2 text-xs font-semibold text-neutral-700 dark:border-neutral-700 dark:text-neutral-300"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={isDeleting}
+              onClick={() => void handleConfirmDelete()}
+              className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+            >
+              {isDeleting ? 'Deleting...' : 'Delete Outfit'}
+            </button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

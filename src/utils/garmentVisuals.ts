@@ -4,7 +4,7 @@ interface GarmentVisualParams {
   subcategory: GarmentSubcategory;
   colorHex: string;
   secondaryColorHex?: string;
-  pattern: 'Solid' | 'Striped' | 'Checked' | 'Textured' | 'Herringbone' | 'Minimal Print';
+  pattern: string;
 }
 
 function adjustHex(hex: string, amount: number): string {

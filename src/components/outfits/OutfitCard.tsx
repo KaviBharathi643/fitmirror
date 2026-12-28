@@ -1,4 +1,4 @@
-import { Calendar, Columns3, Edit3, ExternalLink, Trash2 } from 'lucide-react';
+import { Calendar, Columns3, Edit3, ExternalLink, Sparkles, Trash2 } from 'lucide-react';
 import { Garment, PersonModel, SavedOutfit } from '@/types';
 import { formatCurrency, formatDate } from '@/utils/format';
 import { ImageWithFallback } from '@/components/common/ImageWithFallback';
@@ -10,8 +10,9 @@ interface OutfitCardProps {
   isCompared?: boolean;
   onReopen: (outfit: SavedOutfit) => void;
   onRename: (outfit: SavedOutfit) => void;
-  onDelete: (id: string) => void;
+  onDelete: (outfit: SavedOutfit) => void;
   onToggleCompare: (id: string) => void;
+  onRefreshImage?: (id: string) => Promise<string | null>;
 }
 
 export function OutfitCard({
@@ -23,8 +24,10 @@ export function OutfitCard({
   onRename,
   onDelete,
   onToggleCompare,
+  onRefreshImage,
 }: OutfitCardProps) {
   const totalPrice = garments.reduce((sum, g) => sum + g.price, 0);
+  const personLabel = outfit.personMeta?.name || person?.name;
 
   return (
     <div className="group flex flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white transition hover:shadow-md dark:border-neutral-800 dark:bg-neutral-900">
@@ -32,19 +35,19 @@ export function OutfitCard({
         <ImageWithFallback
           src={outfit.previewImage}
           alt={outfit.name}
+          onRefreshSrc={onRefreshImage ? () => onRefreshImage(outfit.id) : undefined}
           className="h-full w-full object-cover object-top transition duration-300 group-hover:scale-[1.02]"
         />
         <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5">
-          {person && (
+          {personLabel && (
             <span className="rounded-full bg-white/90 px-2.5 py-0.5 text-[11px] font-medium text-neutral-800 backdrop-blur-xs dark:bg-neutral-900/90 dark:text-neutral-200">
-              {person.name}
+              {personLabel}
             </span>
           )}
-          {outfit.isPrepreparedComposite && (
-            <span className="rounded-full bg-violet-600/90 px-2.5 py-0.5 text-[10px] font-semibold text-white">
-              Studio Composite
-            </span>
-          )}
+          <span className="inline-flex items-center gap-1 rounded-full bg-violet-600/90 px-2.5 py-0.5 text-[10px] font-semibold text-white">
+            <Sparkles className="h-2.5 w-2.5" />
+            {outfit.aiDisclosureBadge || 'AI-Generated Preview'}
+          </span>
         </div>
       </div>
 
@@ -53,15 +56,23 @@ export function OutfitCard({
           <h3 className="line-clamp-1 text-base font-semibold text-neutral-900 dark:text-neutral-100">
             {outfit.name}
           </h3>
-          <span className="shrink-0 text-sm font-bold text-neutral-900 dark:text-neutral-100">
-            {formatCurrency(totalPrice)}
-          </span>
+          {totalPrice > 0 && (
+            <span className="shrink-0 text-sm font-bold text-neutral-900 dark:text-neutral-100">
+              {formatCurrency(totalPrice)}
+            </span>
+          )}
         </div>
 
         <div className="mt-1 flex items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400">
           <Calendar className="h-3.5 w-3.5" />
           <span>Saved {formatDate(outfit.createdAt)}</span>
         </div>
+
+        {outfit.notes && (
+          <p className="mt-1.5 line-clamp-2 text-xs text-neutral-500 dark:text-neutral-400">
+            {outfit.notes}
+          </p>
+        )}
 
         <div className="mt-3 flex flex-wrap gap-1.5">
           {garments.map((g) => (
@@ -104,14 +115,14 @@ export function OutfitCard({
             type="button"
             onClick={() => onRename(outfit)}
             className="rounded-xl border border-neutral-200 p-2 text-neutral-600 transition hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
-            title="Rename outfit"
-            aria-label="Rename outfit"
+            title="Edit outfit"
+            aria-label="Edit outfit"
           >
             <Edit3 className="h-4 w-4" />
           </button>
           <button
             type="button"
-            onClick={() => onDelete(outfit.id)}
+            onClick={() => onDelete(outfit)}
             className="rounded-xl border border-neutral-200 p-2 text-neutral-500 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 dark:border-neutral-700 dark:text-neutral-400 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
             title="Delete outfit"
             aria-label="Delete outfit"

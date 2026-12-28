@@ -114,7 +114,11 @@ export function PersonSelector({
                 {person.name.split(' ')[0]}
               </span>
               <p className="truncate text-[10px] text-neutral-500 dark:text-neutral-400">
-                {person.bodyType.split('/')[0].trim()}
+                {person.validationStatus === 'ready'
+                  ? 'Ready'
+                  : person.isSampleModel
+                    ? 'Sample (Unvalidated)'
+                    : person.validationStatus || 'Pending'}
               </p>
             </div>
           </button>
