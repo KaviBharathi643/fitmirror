@@ -148,7 +148,6 @@ async def execute_tryon_job(
 ) -> TryOnWorkerOutcome:
     """Execute one async `tryon_jobs` item end-to-end with timeout, retry & moderation."""
     wall_start = time.perf_counter()
-    resolved_provider = provider or resolve_tryon_provider(settings)
     resolved_moderation = moderation or DefaultOutputModerationBackend(settings)
     resolved_provenance = provenance or DefaultProvenanceEmbedder(settings)
 
@@ -159,6 +158,10 @@ async def execute_tryon_job(
     if job is None:
         await db.rollback()
         return TryOnWorkerOutcome(job_id=job_id, status="not_found", idempotent_skip=True)
+
+    resolved_provider = provider or resolve_tryon_provider(
+        settings, provider_override=job.provider
+    )
 
     if job.status in TERMINAL_JOB_STATUSES or job.cache_hit:
         outcome = TryOnWorkerOutcome(

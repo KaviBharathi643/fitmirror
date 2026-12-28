@@ -80,6 +80,10 @@ jobs:
         working-directory: backend
         run: ruff check .
 
+      - name: Verify TQ-004 non-commercial dependency guard
+        working-directory: backend
+        run: python -c "from app.modules.tryon.providers import assert_no_banned_fashn_human_parser; assert_no_banned_fashn_human_parser()"
+
       - name: Run Alembic upgrade and schema parity check
         working-directory: backend
         run: |

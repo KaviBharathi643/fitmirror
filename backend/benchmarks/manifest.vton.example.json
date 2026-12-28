@@ -1,0 +1,20 @@
+{
+  "dataset_id": "tq009b-vton-benchmark-example-v1",
+  "dataset_kind": "vton_benchmark",
+  "source_name": "Internal Consented VTON Evaluation Pairs (Local Only)",
+  "license_name": "FitMirror Internal Benchmark Release Consent v1",
+  "consent_basis": "Written adult 18+ evaluation consent + permitted garment references",
+  "permitted_usage": "Side-by-side Vertex AI vs FASHN VTON v1.5 evaluation only; zero training",
+  "is_synthetic_smoke": false,
+  "pairs": [
+    {
+      "pair_id": "pair-001",
+      "person_image_path": "portraits/portrait-001.jpg",
+      "garment_image_path": "garments/shirt-001.jpg",
+      "garment_category": "upper_body",
+      "garment_subcategory": "Formal Shirts",
+      "framing_type": "upper_body",
+      "target_resolution": "768x1024"
+    }
+  ]
+}

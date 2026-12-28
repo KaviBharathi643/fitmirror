@@ -112,6 +112,9 @@ class Settings(BaseSettings):
     tryon_transient_max_retries: int = 1
     tryon_queue_backpressure_threshold: int = 200
     tryon_default_resolution: str = "768x1024"
+    fashn_vton_weights_path: str | None = None
+    fashn_segmentation_free: bool = True
+    fashn_allow_cpu_inference: bool = False
     tryon_c2pa_cert_path: str | None = None
     tryon_c2pa_key_path: str | None = None
 

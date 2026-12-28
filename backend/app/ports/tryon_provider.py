@@ -46,6 +46,13 @@ class ProviderUnconfiguredError(TryOnProviderError):
         super().__init__(code="PROVIDER_UNCONFIGURED", message=message, retryable=False)
 
 
+class ProviderUnavailableError(TryOnProviderError):
+    """Raised when local GPU/CUDA runtime or model dependencies are unavailable."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(code="PROVIDER_UNAVAILABLE", message=message, retryable=True)
+
+
 class ProviderRejectedInputError(TryOnProviderError):
     """Non-retryable rejection from upstream safety or input validator."""
 
