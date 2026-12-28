@@ -27,18 +27,17 @@ def extract_client_ip(request: Request, settings: Settings) -> str:
     return "127.0.0.1"
 
 
-async def enforce_register_rate_limit(
+async def _enforce_sliding_window_ip_limit(
     *,
     redis_client: Redis,
-    client_ip: str,
-    settings: Settings,
+    key: str,
+    limit: int,
+    window_sec: int,
+    exceeded_message: str,
 ) -> None:
-    """Conservative sliding-window IP limiter for open registration (fails closed)."""
-    window_sec = settings.register_rate_limit_window_seconds
-    limit = settings.register_rate_limit_requests
+    """Shared conservative Redis ZSET sliding-window IP limiter (fails closed)."""
     now_ms = int(time.time() * 1000)
     cutoff_ms = now_ms - (window_sec * 1000)
-    key = f"rl:register:{client_ip}"
     member = f"{now_ms}:{uuid4().hex}"
 
     try:
@@ -57,7 +56,7 @@ async def enforce_register_rate_limit(
             raise FitMirrorAPIError(
                 status_code=429,
                 code="RATE_LIMIT_EXCEEDED",
-                message="Too many registration attempts from this network. Please retry shortly.",
+                message=exceeded_message,
                 retryable=True,
                 headers={"Retry-After": str(retry_after)},
             )
@@ -75,6 +74,40 @@ async def enforce_register_rate_limit(
             message="Security rate-limit store unavailable.",
             retryable=True,
         ) from exc
+
+
+async def enforce_register_rate_limit(
+    *,
+    redis_client: Redis,
+    client_ip: str,
+    settings: Settings,
+) -> None:
+    """Conservative sliding-window IP limiter for open registration (fails closed)."""
+    await _enforce_sliding_window_ip_limit(
+        redis_client=redis_client,
+        key=f"rl:register:{client_ip}",
+        limit=settings.register_rate_limit_requests,
+        window_sec=settings.register_rate_limit_window_seconds,
+        exceeded_message="Too many registration attempts from this network. Please retry shortly.",
+    )
+
+
+async def enforce_url_import_rate_limit(
+    *,
+    redis_client: Redis,
+    client_ip: str,
+    settings: Settings,
+) -> None:
+    """Conservative sliding-window IP limiter for /garments/import-url (fails closed)."""
+    await _enforce_sliding_window_ip_limit(
+        redis_client=redis_client,
+        key=f"rl:import_url:{client_ip}",
+        limit=settings.url_import_rate_limit_requests,
+        window_sec=settings.url_import_rate_limit_window_seconds,
+        exceeded_message=(
+            "Too many product URL import requests from this network. Please retry shortly."
+        ),
+    )
 
 
 def _login_key(client_ip: str, email: str) -> str:

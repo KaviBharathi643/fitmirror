@@ -67,8 +67,16 @@ def detect_image_magic_bytes(raw_bytes: bytes) -> Literal["JPEG", "PNG", "WEBP"]
     )
 
 
-def sanitize_uploaded_image(raw_bytes: bytes, *, settings: Settings) -> SanitizedImageResult:
+def sanitize_uploaded_image(
+    raw_bytes: bytes,
+    *,
+    settings: Settings,
+    min_short_edge_px: int | None = None,
+) -> SanitizedImageResult:
     """Verify magic bytes, guard bombs, strip EXIF/GPS, and re-encode WebP + 768x1024."""
+    effective_min_edge = (
+        settings.image_min_short_edge_px if min_short_edge_px is None else min_short_edge_px
+    )
     if (
         len(raw_bytes) < settings.profile_upload_min_bytes
         or len(raw_bytes) > settings.profile_upload_max_bytes
@@ -102,13 +110,10 @@ def sanitize_uploaded_image(raw_bytes: bytes, *, settings: Settings) -> Sanitize
                             code="IMAGE_DIMENSIONS_TOO_LARGE",
                             message="Image dimensions exceed maximum supported resolution.",
                         )
-                    if min(width_px, height_px) < settings.image_min_short_edge_px:
+                    if min(width_px, height_px) < effective_min_edge:
                         raise SanitizationError(
                             code="IMAGE_DIMENSIONS_TOO_SMALL",
-                            message=(
-                                f"Image short edge must be at least "
-                                f"{settings.image_min_short_edge_px} px."
-                            ),
+                            message=(f"Image short edge must be at least {effective_min_edge} px."),
                         )
 
                     if oriented.mode in ("RGBA", "LA", "PA"):

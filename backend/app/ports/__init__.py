@@ -1,5 +1,10 @@
 """Port interfaces (hexagonal boundaries) decoupling domain services from infra SDKs."""
 
+from app.ports.garment_preprocessing import (
+    ExtractedGarmentArtifacts,
+    ExtractionModelUnavailableError,
+    GarmentExtractionPort,
+)
 from app.ports.job_dispatcher import JobDispatcher, JobDispatchError, QueueNames
 from app.ports.object_storage import (
     BatchDeleteResult,
@@ -27,7 +32,10 @@ from app.ports.person_preprocessing import (
 __all__ = [
     "BatchDeleteResult",
     "DeleteFailureItem",
+    "ExtractedGarmentArtifacts",
     "ExtractedRepresentationArtifacts",
+    "ExtractionModelUnavailableError",
+    "GarmentExtractionPort",
     "JobDispatchError",
     "JobDispatcher",
     "ObjectMetadata",

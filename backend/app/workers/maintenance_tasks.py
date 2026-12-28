@@ -8,6 +8,7 @@ from uuid import UUID
 
 from taskiq import Context, TaskiqDepends
 
+from app.modules.garments.service import recover_pending_garment_extractions
 from app.modules.privacy.deletion_service import (
     execute_deletion_purge,
     run_hourly_deletion_recovery_sweep,
@@ -61,6 +62,12 @@ async def hourly_recovery_sweep_task(
             security=security,
             settings=settings,
         )
+        recovered_garments = await recover_pending_garment_extractions(
+            db=db,
+            storage=storage,
+            security=security,
+            settings=settings,
+        )
     return {
         "processed_count": summary.processed_count,
         "completed_count": summary.completed_count,
@@ -68,6 +75,7 @@ async def hourly_recovery_sweep_task(
         "breached_count": len(summary.sla_alerts.breached_ids),
         "approaching_count": len(summary.sla_alerts.approaching_ids),
         "recovered_profiles": recovered_profiles,
+        "recovered_garments": recovered_garments,
     }
 
 

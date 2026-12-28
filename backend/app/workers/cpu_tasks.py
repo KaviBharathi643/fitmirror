@@ -7,6 +7,7 @@ from uuid import UUID
 
 from taskiq import Context, TaskiqDepends
 
+from app.modules.garments.extraction_pipeline import process_confirmed_garment_upload
 from app.modules.profiles.representation_pipeline import process_confirmed_profile_upload
 from app.workers.broker import cpu_broker
 
@@ -42,16 +43,38 @@ async def validate_person_profile_task(
     }
 
 
-@cpu_broker.task(task_name="cpu.extract_garment")
+@cpu_broker.task(task_name="cpu.extract_garment", retry_on_error=True)
 async def extract_garment_task(
     garment_id: str,
     upload_id: str,
     crop_bbox: list[float] | None = None,
-) -> None:
-    """Garment segmentation & extraction task placeholder (implemented in M1.4)."""
-    raise NotImplementedError(
-        f"Garment extraction pipeline is scheduled for M1.4 (garment_id={garment_id})."
-    )
+    context: Annotated[Context, TaskiqDepends()] = ...,  # type: ignore[assignment]
+) -> dict[str, object]:
+    """Execute garment binary sanitization and pluggable segmentation/classification."""
+    session_factory = context.state.session_factory
+    storage = context.state.storage
+    security = context.state.security_manager
+    settings = context.state.settings
+
+    async with session_factory() as db:
+        out = await process_confirmed_garment_upload(
+            garment_id=UUID(garment_id),
+            upload_id=upload_id,
+            crop_bbox=crop_bbox,
+            db=db,
+            storage=storage,
+            security=security,
+            settings=settings,
+        )
+    return {
+        "garment_id": str(out.garment_id),
+        "extraction_status": out.extraction_status,
+        "is_tryon_supported": out.is_tryon_supported,
+        "mask_generated": out.mask_generated,
+        "model_unavailable": out.model_unavailable,
+        "rejection_reason": out.rejection_reason,
+        "idempotent_skip": out.idempotent_skip,
+    }
 
 
 @cpu_broker.task(task_name="cpu.run_tryon_job")

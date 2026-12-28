@@ -58,7 +58,19 @@ class Settings(BaseSettings):
     yunet_onnx_path: str | None = None
     dwpose_onnx_path: str | None = None
     birefnet_onnx_path: str | None = None
+    grounded_sam2_model_path: str | None = None
+    florence2_model_path: str | None = None
+    siglip2_model_path: str | None = None
     nsfw_model_enabled: bool = False
+
+    # Garment preprocessing & SSRF URL import safeguards (ADR-005, TQ-007)
+    garment_image_min_short_edge_px: int = 256
+    url_import_connect_timeout_sec: float = 3.0
+    url_import_read_timeout_sec: float = 5.0
+    url_import_max_bytes: int = 1_048_576
+    url_import_max_redirects: int = 3
+    url_import_rate_limit_requests: int = 30
+    url_import_rate_limit_window_seconds: int = 900
 
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"]
