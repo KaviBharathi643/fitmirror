@@ -28,6 +28,23 @@ class Settings(BaseSettings):
     redis_require_aof: bool = True
     redis_socket_timeout_sec: float = 2.0
 
+    # Private S3-compatible object storage (LocalStack/MinIO in dev/test; AWS ap-south-1 in prod)
+    s3_bucket_name: str = "fitmirror-private-dev"
+    s3_region: str = "ap-south-1"
+    s3_endpoint_url: str | None = "http://127.0.0.1:4566"
+    s3_access_key_id: str | None = "test"
+    s3_secret_access_key: str | None = "test"
+    s3_use_path_style: bool = True
+    s3_presign_put_ttl_seconds: int = 300
+    s3_presign_portrait_get_ttl_seconds: int = 300
+    s3_presign_preview_get_ttl_seconds: int = 900
+
+    # Taskiq async worker & privacy/deletion lifecycle configuration
+    taskiq_redis_url: str | None = None
+    deletion_sla_hours: int = 72
+    deletion_sla_alert_threshold_hours: int = 12
+    unsaved_preview_ttl_days: int = 7
+
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"]
     )

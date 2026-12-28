@@ -19,6 +19,8 @@ from app.core.config import Settings
 from app.core.errors import FitMirrorAPIError
 from app.core.security import AccessTokenClaims, SecurityManager
 from app.models.auth import RevokedAccessToken, User
+from app.ports.job_dispatcher import JobDispatcher
+from app.ports.object_storage import ObjectStoragePort
 
 logger = structlog.get_logger(__name__)
 
@@ -46,6 +48,16 @@ def get_security_manager(request: Request) -> SecurityManager:
 def get_redis_client(request: Request) -> Redis:
     """Return runtime async Redis 7 client."""
     return request.app.state.redis_client
+
+
+def get_storage_port(request: Request) -> ObjectStoragePort:
+    """Return configured ObjectStoragePort adapter."""
+    return request.app.state.storage
+
+
+def get_job_dispatcher(request: Request) -> JobDispatcher:
+    """Return configured JobDispatcher adapter."""
+    return request.app.state.job_dispatcher
 
 
 async def get_db_session(request: Request) -> AsyncIterator[AsyncSession]:

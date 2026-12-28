@@ -6,6 +6,8 @@ import structlog
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.adapters.s3_storage import S3StorageAdapter
+from app.adapters.taskiq_dispatcher import TaskiqJobDispatcher
 from app.core.config import Settings, get_settings
 from app.core.database import build_async_engine, build_session_factory
 from app.core.errors import register_exception_handlers
@@ -19,18 +21,26 @@ from app.modules.users.router import router as users_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Initialize and cleanly tear down PostgreSQL 16, Redis 7, and crypto pools."""
+    """Initialize and cleanly tear down PostgreSQL 16, Redis 7, S3, Taskiq, and crypto pools."""
     settings: Settings = app.state.settings
     db_engine = build_async_engine(settings)
+    redis_client = build_redis_client(settings)
+    storage = S3StorageAdapter(settings)
+    dispatcher = TaskiqJobDispatcher(redis_client=redis_client, settings=settings)
+    await dispatcher.startup()
+
     app.state.db_engine = db_engine
     app.state.session_factory = build_session_factory(db_engine)
-    app.state.redis_client = build_redis_client(settings)
+    app.state.redis_client = redis_client
+    app.state.storage = storage
+    app.state.job_dispatcher = dispatcher
     app.state.security_manager = SecurityManager(settings)
     try:
         yield
     finally:
         app.state.security_manager.close()
-        await app.state.redis_client.aclose()
+        await dispatcher.shutdown()
+        await redis_client.aclose()
         await db_engine.dispose()
 
 

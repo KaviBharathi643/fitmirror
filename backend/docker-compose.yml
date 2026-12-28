@@ -32,6 +32,25 @@ services:
       timeout: 5s
       retries: 10
 
+  localstack:
+    image: localstack/localstack:3.8.1
+    container_name: fitmirror-localstack-s3
+    restart: unless-stopped
+    environment:
+      SERVICES: s3
+      DEFAULT_REGION: ${S3_REGION:-ap-south-1}
+      EAGER_SERVICE_LOADING: "1"
+    ports:
+      - "127.0.0.1:4566:4566"
+    volumes:
+      - fitmirror_localstackdata:/var/lib/localstack
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:4566/_localstack/health | grep -Eq '\"s3\": \"(available|running)\"'"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
 volumes:
   fitmirror_pgdata:
   fitmirror_redisdata:
+  fitmirror_localstackdata:

@@ -27,6 +27,7 @@ from app.modules.users.schemas import (
     UserMeResponse,
     UserPreferencesOut,
 )
+from app.ports.job_dispatcher import JobDispatcher, JobDispatchError
 
 logger = structlog.get_logger(__name__)
 
@@ -231,6 +232,7 @@ async def request_account_deletion(
     user_id: UUID,
     db: AsyncSession,
     security: SecurityManager,
+    dispatcher: JobDispatcher | None = None,
 ) -> DeletionReceiptResponse:
     """Execute T=0 permanent deletion: immediate token revocation + 72h SLA receipt."""
 
@@ -354,6 +356,7 @@ async def request_account_deletion(
             target_id=user_id,
             s3_keys_to_purge=unique_s3_keys,
             status="pending",
+            requested_at=now,
             sla_deadline_at=sla_deadline,
         )
         db.add(deletion_req)
@@ -380,7 +383,7 @@ async def request_account_deletion(
         )
 
     try:
-        return await run_with_deadlock_retry(db, _t0_delete_txn)
+        receipt = await run_with_deadlock_retry(db, _t0_delete_txn)
     except FitMirrorAPIError:
         raise
     except (SQLAlchemyError, OSError, TimeoutError) as exc:
@@ -392,6 +395,20 @@ async def request_account_deletion(
             message="Deletion service database unavailable.",
             retryable=True,
         ) from exc
+
+    # Enqueue ONLY after ACID commit so workers never read uncommitted deletion requests.
+    # If queue dispatch fails temporarily, return 202 and rely on hourly recovery sweep.
+    if dispatcher is not None:
+        try:
+            await dispatcher.enqueue_deletion_purge(receipt.deletion_request_id)
+        except (JobDispatchError, Exception) as exc:
+            logger.warning(
+                "deletion_dispatch_deferred_to_sweep",
+                deletion_request_id=str(receipt.deletion_request_id),
+                error_type=type(exc).__name__,
+            )
+
+    return receipt
 
 
 async def get_deletion_status(
