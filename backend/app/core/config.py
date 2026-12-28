@@ -1,0 +1,67 @@
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables or .env."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_name: str = "FitMirror API"
+    app_env: Literal["development", "testing", "production"] = "development"
+    api_v1_prefix: str = "/api/v1"
+
+    database_url: str = Field(
+        default="postgresql+asyncpg://fitmirror:fitmirror_dev_pw@127.0.0.1:5432/fitmirror"
+    )
+    database_pool_size: int = 5
+    database_max_overflow: int = 10
+
+    redis_url: str = Field(default="redis://127.0.0.1:6379/0")
+    redis_require_aof: bool = True
+    redis_socket_timeout_sec: float = 2.0
+
+    cors_origins: list[str] = Field(
+        default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"]
+    )
+
+    # JWT Ed25519 / EdDSA configuration
+    jwt_private_key_pem: str | None = None
+    jwt_public_key_pem: str | None = None
+    jwt_issuer: str = "fitmirror-api"
+    jwt_audience: str = "fitmirror-clients"
+    jwt_access_ttl_seconds: int = 900  # 15 minutes
+    refresh_token_ttl_days: int = 30
+
+    # Argon2id configuration (OWASP baseline, bounded threadpool)
+    argon2_memory_cost_kib: int = 65536
+    argon2_time_cost: int = 3
+    argon2_parallelism: int = 4
+    argon2_hash_len: int = 32
+    argon2_salt_len: int = 16
+    argon2_max_workers: int = 4
+
+    # Conservative abuse protection (no generation quotas or account caps)
+    register_rate_limit_requests: int = 10
+    register_rate_limit_window_seconds: int = 900
+    login_backoff_threshold: int = 5
+    login_backoff_base_seconds: int = 2
+    login_backoff_max_seconds: int = 300
+    login_backoff_window_seconds: int = 900
+
+    # Non-PII audit hashing salt
+    audit_hash_salt: str = "fitmirror-dev-audit-salt-change-in-prod"
+    trust_proxy_headers: bool = False
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return cached application settings instance."""
+    return Settings()
