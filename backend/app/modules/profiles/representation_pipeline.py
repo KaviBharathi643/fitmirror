@@ -13,16 +13,18 @@ Preserves strict invariants:
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
 from uuid import UUID
 
 import structlog
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.adapters.model_runners import (
+    MediaPipePoseValidationBackend,
+    OnnxRepresentationExtractor,
+)
 from app.core.config import Settings
 from app.core.security import SecurityManager
 from app.models.privacy import AuditLog
@@ -37,7 +39,6 @@ from app.ports.object_storage import (
     staging_upload_key,
 )
 from app.ports.person_preprocessing import (
-    ExtractedRepresentationArtifacts,
     PersonValidationBackend,
     RepresentationExtractorPort,
     RepresentationModelUnavailableError,
@@ -58,34 +59,10 @@ class ProfileProcessingOutcome:
     idempotent_skip: bool = False
 
 
-class DefaultRepresentationExtractor:
-    """Honest RepresentationExtractorPort enforcing availability of approved ML weights."""
+class DefaultRepresentationExtractor(OnnxRepresentationExtractor):
+    """Default RepresentationExtractorPort delegating to pluggable ONNX DWPose/BiRefNet runner."""
 
-    def __init__(self, settings: Settings) -> None:
-        self._settings = settings
-
-    async def extract(
-        self,
-        *,
-        rgb_image: Any,
-        canonical_webp_bytes: bytes,
-        framing_type: str,
-    ) -> ExtractedRepresentationArtifacts:
-        dwpose_ok = bool(
-            self._settings.dwpose_onnx_path and os.path.isfile(self._settings.dwpose_onnx_path)
-        )
-        birefnet_ok = bool(
-            self._settings.birefnet_onnx_path
-            and os.path.isfile(self._settings.birefnet_onnx_path)
-        )
-        if not (dwpose_ok and birefnet_ok):
-            raise RepresentationModelUnavailableError(
-                "Approved DWPose ONNX / BiRefNet segmentation weights are not configured "
-                "or licensed in this environment (pending TQ-004 / TQ-006)."
-            )
-        raise RepresentationModelUnavailableError(
-            "ONNX runtime inference integration pending M1.3-complete model packaging (TQ-004)."
-        )
+    pass
 
 
 def _assert_not_generated_tryon_source(profile: PersonProfile, staging_key: str) -> None:
@@ -110,7 +87,12 @@ async def process_confirmed_profile_upload(
     repr_extractor: RepresentationExtractorPort | None = None,
 ) -> ProfileProcessingOutcome:
     """Execute staging download, sanitization, validation gate, and repr versioning."""
-    validator = validation_backend or DefaultOpenCVValidationBackend(settings)
+    if validation_backend is not None:
+        validator = validation_backend
+    elif settings.mediapipe_pose_task_path:
+        validator = MediaPipePoseValidationBackend(settings)
+    else:
+        validator = DefaultOpenCVValidationBackend(settings)
     extractor = repr_extractor or DefaultRepresentationExtractor(settings)
 
     profile = (

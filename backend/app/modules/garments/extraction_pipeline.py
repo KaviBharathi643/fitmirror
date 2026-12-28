@@ -12,16 +12,16 @@ Preserves strict invariants:
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
 from uuid import UUID
 
 import structlog
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.adapters.model_runners import OnnxGarmentExtractionBackend
+from app.core.calibration import resolve_calibration_profile
 from app.core.config import Settings
 from app.core.security import SecurityManager
 from app.models.garments import Garment, GarmentAsset
@@ -61,38 +61,10 @@ class GarmentExtractionOutcome:
     idempotent_skip: bool = False
 
 
-class DefaultGarmentExtractionBackend:
-    """Honest GarmentExtractionPort validating Grounded-SAM-2/BiRefNet/Florence-2 availability."""
+class DefaultGarmentExtractionBackend(OnnxGarmentExtractionBackend):
+    """Default GarmentExtractionPort delegating to pluggable ONNX Grounded-SAM-2/BiRefNet runner."""
 
-    def __init__(self, settings: Settings) -> None:
-        self._settings = settings
-
-    async def extract(
-        self,
-        *,
-        rgb_image: Any,
-        sanitized_original_bytes: bytes,
-        crop_bbox: list[float] | None,
-    ) -> ExtractedGarmentArtifacts:
-        has_sam2 = bool(
-            self._settings.grounded_sam2_model_path
-            and os.path.isfile(self._settings.grounded_sam2_model_path)
-        )
-        has_birefnet = bool(
-            self._settings.birefnet_onnx_path and os.path.isfile(self._settings.birefnet_onnx_path)
-        )
-        has_florence = bool(
-            self._settings.florence2_model_path
-            and os.path.isfile(self._settings.florence2_model_path)
-        )
-        if not (has_sam2 and has_birefnet and has_florence):
-            raise ExtractionModelUnavailableError(
-                "Grounded-SAM-2 / BiRefNet / Florence-2 garment extraction weights are not "
-                "configured or validated yet (pending TQ-004 / TQ-007)."
-            )
-        raise ExtractionModelUnavailableError(
-            "ONNX/PyTorch garment model execution pending M1.4-complete model packaging."
-        )
+    pass
 
 
 async def process_confirmed_garment_upload(
@@ -360,6 +332,12 @@ async def process_confirmed_garment_upload(
             ]
         )
 
+        garment_thresholds = resolve_calibration_profile(settings).garment_extraction
+        needs_confirm = bool(
+            artifacts.needs_confirmation
+            or artifacts.mask_iou_or_conf
+            < garment_thresholds.confirmation_confidence_threshold
+        )
         eligible = compute_is_tryon_supported(
             category=artifacts.predicted_category,
             subcategory=artifacts.predicted_subcategory,
@@ -367,7 +345,7 @@ async def process_confirmed_garment_upload(
         locked.category = artifacts.predicted_category
         locked.subcategory = artifacts.predicted_subcategory
         locked.is_tryon_supported = eligible
-        locked.extraction_status = "needs_confirmation" if artifacts.needs_confirmation else "ready"
+        locked.extraction_status = "needs_confirmation" if needs_confirm else "ready"
         locked.predicted_attrs_json = {
             **locked_attrs,
             **artifacts.predicted_attrs,

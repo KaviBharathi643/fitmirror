@@ -1,0 +1,33 @@
+{
+  "dataset_id": "tq006-consented-corpus-example-v1",
+  "dataset_kind": "person_validation",
+  "source_name": "Internal Consented Adult Studio & Mirror-Selfie Corpus (Local Only)",
+  "license_name": "FitMirror Internal Model Release Consent v1",
+  "consent_basis": "Written explicit adult 18+ model-release evaluation consent",
+  "permitted_usage": "Offline validation-gate threshold calibration only; zero model training",
+  "is_synthetic_smoke": false,
+  "samples": [
+    {
+      "sample_id": "portrait-001",
+      "image_path": "portraits/portrait-001.jpg",
+      "framing_type": "upper_body",
+      "expected_valid": true,
+      "scenario": "clean_standing"
+    },
+    {
+      "sample_id": "selfie-001",
+      "image_path": "portraits/selfie-001.jpg",
+      "framing_type": "upper_body",
+      "expected_valid": true,
+      "scenario": "valid_mirror_selfie"
+    },
+    {
+      "sample_id": "crossed-001",
+      "image_path": "portraits/crossed-001.jpg",
+      "framing_type": "upper_body",
+      "expected_valid": false,
+      "scenario": "crossed_arms",
+      "expected_rejection_code": "CROSSED_ARMS_DETECTED"
+    }
+  ]
+}

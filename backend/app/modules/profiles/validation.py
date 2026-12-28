@@ -1,12 +1,9 @@
 """Deterministic baseline person image validation gates using OpenCV (Apache-2.0).
 
-Note per AI_ENGINE_SPEC.md §2 & TQ-006:
-- Blur variance, brightness/exposure, minimum dimension, and OpenCV frontal-face /
-  HOG person heuristics provide deterministic baseline filtering.
-- Fine-grained standing pose, crossed-arm detection, and mirror-selfie phone
-  occlusion calibration depend on external MediaPipe/DWPose ONNX weights (TQ-006)
-  and are explicitly exposed behind the pluggable PersonValidationBackend Protocol
-  rather than overstated as guaranteed by basic CV heuristics.
+All numeric cutoffs live cleanly in `PersonValidationThresholds` (`app/core/calibration.py`)
+with zero hidden hardcoded magic constants. Fine-grained standing pose, crossed-arm
+detection, and mirror-selfie occlusion gates live in `MediaPipePoseValidationBackend`
+(`app/adapters/model_runners.py`, pending real `.task` weights and TQ-006 corpus).
 """
 
 from __future__ import annotations
@@ -17,6 +14,7 @@ from typing import Any, Literal
 import cv2
 import numpy as np
 
+from app.core.calibration import PersonValidationThresholds, resolve_calibration_profile
 from app.core.config import Settings
 from app.ports.person_preprocessing import PersonValidationOutcome
 
@@ -24,8 +22,14 @@ from app.ports.person_preprocessing import PersonValidationOutcome
 class DefaultOpenCVValidationBackend:
     """Baseline OpenCV validator using Laplacian blur, brightness, YuNet/Haar & HOG."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        thresholds: PersonValidationThresholds | None = None,
+    ) -> None:
         self._settings = settings
+        self._thresholds = thresholds or resolve_calibration_profile(settings).person_validation
         haar_dir = cv2.data.haarcascades
         self._frontal_cascade = cv2.CascadeClassifier(
             os.path.join(haar_dir, "haarcascade_frontalface_default.xml")
@@ -39,7 +43,12 @@ class DefaultOpenCVValidationBackend:
         self._yunet: Any | None = None
         if settings.yunet_onnx_path and os.path.isfile(settings.yunet_onnx_path):
             self._yunet = cv2.FaceDetectorYN.create(
-                settings.yunet_onnx_path, "", (320, 320), 0.75, 0.3, 10
+                settings.yunet_onnx_path,
+                "",
+                (320, 320),
+                self._thresholds.yunet_score_threshold,
+                self._thresholds.yunet_nms_threshold,
+                10,
             )
 
     def _detect_faces(
@@ -57,24 +66,31 @@ class DefaultOpenCVValidationBackend:
                     faces.append((fx, fy, fw, fh))
             return faces, 0
 
+        min_face = (self._thresholds.haar_min_face_px, self._thresholds.haar_min_face_px)
         frontal = self._frontal_cascade.detectMultiScale(
             gray,
-            scaleFactor=1.1,
-            minNeighbors=5,
-            minSize=(48, 48),
+            scaleFactor=self._thresholds.haar_scale_factor,
+            minNeighbors=self._thresholds.haar_min_neighbors,
+            minSize=min_face,
         )
         frontal_list = [(int(x), int(y), int(bw), int(bh)) for (x, y, bw, bh) in frontal]
 
         profile_count = 0
         if not frontal_list:
             profiles = self._profile_cascade.detectMultiScale(
-                gray, scaleFactor=1.1, minNeighbors=5, minSize=(48, 48)
+                gray,
+                scaleFactor=self._thresholds.haar_scale_factor,
+                minNeighbors=self._thresholds.haar_min_neighbors,
+                minSize=min_face,
             )
             profile_count = len(profiles)
             if profile_count == 0:
                 flipped = cv2.flip(gray, 1)
                 profiles_rev = self._profile_cascade.detectMultiScale(
-                    flipped, scaleFactor=1.1, minNeighbors=5, minSize=(48, 48)
+                    flipped,
+                    scaleFactor=self._thresholds.haar_scale_factor,
+                    minNeighbors=self._thresholds.haar_min_neighbors,
+                    minSize=min_face,
                 )
                 profile_count = len(profiles_rev)
 
@@ -82,7 +98,7 @@ class DefaultOpenCVValidationBackend:
 
     def _count_hog_people(self, rgb_image: np.ndarray) -> int:
         h, w = rgb_image.shape[:2]
-        scale = min(1.0, 512.0 / max(h, w))
+        scale = min(1.0, float(self._thresholds.hog_max_dimension_px) / max(h, w))
         resized = (
             cv2.resize(rgb_image, (max(64, int(w * scale)), max(128, int(h * scale))))
             if scale < 1.0
@@ -105,16 +121,22 @@ class DefaultOpenCVValidationBackend:
         rgb_image: Any,
         framing_type: Literal["upper_body", "full_body"],
     ) -> PersonValidationOutcome:
+        t = self._thresholds
         arr = np.asarray(rgb_image, dtype=np.uint8)
+        if arr.ndim != 3 or arr.shape[2] != 3:
+            return PersonValidationOutcome(
+                passed=False,
+                rejection_code="INVALID_IMAGE_ARRAY",
+                rejection_message="Expected HxWx3 RGB image array.",
+            )
         height_px, width_px = arr.shape[:2]
 
-        if min(height_px, width_px) < self._settings.image_min_short_edge_px:
+        if min(height_px, width_px) < t.min_short_edge_px:
             return PersonValidationOutcome(
                 passed=False,
                 rejection_code="IMAGE_DIMENSIONS_TOO_SMALL",
                 rejection_message=(
-                    f"Photo resolution is too low (minimum "
-                    f"{self._settings.image_min_short_edge_px} px short edge)."
+                    f"Photo resolution is too low (minimum {t.min_short_edge_px} px short edge)."
                 ),
             )
 
@@ -122,16 +144,16 @@ class DefaultOpenCVValidationBackend:
 
         # 1. Exposure / lighting checks
         brightness_mean = float(gray.mean())
-        dark_ratio = float(np.mean(gray < 15))
-        bright_ratio = float(np.mean(gray > 245))
-        if brightness_mean < self._settings.image_brightness_min or dark_ratio > 0.75:
+        dark_ratio = float(np.mean(gray < t.dark_pixel_cutoff))
+        bright_ratio = float(np.mean(gray > t.bright_pixel_cutoff))
+        if brightness_mean < t.brightness_min or dark_ratio > t.dark_pixel_max_ratio:
             return PersonValidationOutcome(
                 passed=False,
                 rejection_code="IMAGE_TOO_DARK",
                 rejection_message="Photo is too dark. Please retake in even, well-lit conditions.",
                 brightness_mean=brightness_mean,
             )
-        if brightness_mean > self._settings.image_brightness_max or bright_ratio > 0.80:
+        if brightness_mean > t.brightness_max or bright_ratio > t.bright_pixel_max_ratio:
             return PersonValidationOutcome(
                 passed=False,
                 rejection_code="IMAGE_OVEREXPOSED",
@@ -143,7 +165,7 @@ class DefaultOpenCVValidationBackend:
 
         # 2. Motion blur variance check
         blur_score = float(cv2.Laplacian(gray, cv2.CV_64F).var())
-        if blur_score < self._settings.image_blur_variance_min:
+        if blur_score < t.blur_variance_min:
             return PersonValidationOutcome(
                 passed=False,
                 rejection_code="IMAGE_TOO_BLURRY",
@@ -194,8 +216,14 @@ class DefaultOpenCVValidationBackend:
         # 4. Coarse framing & torso visibility check below detected face
         fx, fy, fw, fh = frontal_faces[0]
         space_below_face = height_px - (fy + fh)
-        min_below_ratio = 0.25 if framing_type == "upper_body" else 0.45
-        if space_below_face < int(height_px * min_below_ratio) or fh > int(height_px * 0.60):
+        min_below_ratio = (
+            t.upper_body_min_below_face_ratio
+            if framing_type == "upper_body"
+            else t.full_body_min_below_face_ratio
+        )
+        if space_below_face < int(height_px * min_below_ratio) or fh > int(
+            height_px * t.max_face_height_ratio
+        ):
             return PersonValidationOutcome(
                 passed=False,
                 rejection_code="INSUFFICIENT_BODY_VISIBILITY",

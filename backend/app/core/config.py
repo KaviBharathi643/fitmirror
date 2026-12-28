@@ -86,6 +86,11 @@ class Settings(BaseSettings):
     grounded_sam2_model_path: str | None = None
     florence2_model_path: str | None = None
     siglip2_model_path: str | None = None
+    mediapipe_pose_task_path: str | None = None
+    onnx_execution_providers: Annotated[
+        list[str], NoDecode, BeforeValidator(_parse_cors_origins)
+    ] = Field(default_factory=lambda: ["CPUExecutionProvider"])
+    calibration_profile_path: str | None = None
     nsfw_model_enabled: bool = False
 
     # Garment preprocessing & SSRF URL import safeguards (ADR-005, TQ-007)

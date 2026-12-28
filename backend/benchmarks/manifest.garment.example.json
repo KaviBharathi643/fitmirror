@@ -1,0 +1,30 @@
+{
+  "dataset_id": "tq007-garment-corpus-example-v1",
+  "dataset_kind": "garment_extraction",
+  "source_name": "Internal Permitted E-Commerce Product Reference Set (Local Only)",
+  "license_name": "FitMirror Internal Benchmark License v1",
+  "consent_basis": "Permitted internal evaluation reference",
+  "permitted_usage": "Offline garment segmentation IoU and confirmation-gate calibration only",
+  "is_synthetic_smoke": false,
+  "samples": [
+    {
+      "sample_id": "flat-tee-001",
+      "image_path": "garments/flat-tee-001.jpg",
+      "mask_path": "masks/flat-tee-001.png",
+      "source_style": "flat_lay",
+      "expected_category": "upper_body",
+      "expected_subcategory": "T-Shirts",
+      "expected_needs_confirmation": false
+    },
+    {
+      "sample_id": "model-shirt-001",
+      "image_path": "garments/model-shirt-001.jpg",
+      "mask_path": "masks/model-shirt-001.png",
+      "source_style": "model_worn",
+      "expected_category": "upper_body",
+      "expected_subcategory": "Formal Shirts",
+      "expected_needs_confirmation": true,
+      "crop_bbox": [0.15, 0.12, 0.85, 0.78]
+    }
+  ]
+}
