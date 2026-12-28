@@ -45,6 +45,21 @@ class Settings(BaseSettings):
     deletion_sla_alert_threshold_hours: int = 12
     unsaved_preview_ttl_days: int = 7
 
+    # Profile upload & image sanitization / validation gate bounds (TQ-006 defaults)
+    profile_upload_min_bytes: int = 1024
+    profile_upload_max_bytes: int = 15_728_640
+    profile_upload_ticket_ttl_seconds: int = 300
+    image_max_pixels: int = 25_000_000
+    image_min_short_edge_px: int = 512
+    image_max_dimension_px: int = 8192
+    image_blur_variance_min: float = 40.0
+    image_brightness_min: float = 25.0
+    image_brightness_max: float = 240.0
+    yunet_onnx_path: str | None = None
+    dwpose_onnx_path: str | None = None
+    birefnet_onnx_path: str | None = None
+    nsfw_model_enabled: bool = False
+
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"]
     )

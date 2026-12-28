@@ -13,6 +13,7 @@ from app.modules.privacy.deletion_service import (
     run_hourly_deletion_recovery_sweep,
     run_unsaved_preview_expiry_sweep,
 )
+from app.modules.profiles.representation_pipeline import recover_pending_profile_validations
 from app.workers.broker import maintenance_broker
 
 
@@ -47,10 +48,17 @@ async def hourly_recovery_sweep_task(
     session_factory = context.state.session_factory
     storage = context.state.storage
     settings = context.state.settings
+    security = context.state.security_manager
     async with session_factory() as db:
         summary = await run_hourly_deletion_recovery_sweep(
             db=db,
             storage=storage,
+            settings=settings,
+        )
+        recovered_profiles = await recover_pending_profile_validations(
+            db=db,
+            storage=storage,
+            security=security,
             settings=settings,
         )
     return {
@@ -59,6 +67,7 @@ async def hourly_recovery_sweep_task(
         "retry_count": summary.retry_count,
         "breached_count": len(summary.sla_alerts.breached_ids),
         "approaching_count": len(summary.sla_alerts.approaching_ids),
+        "recovered_profiles": recovered_profiles,
     }
 
 

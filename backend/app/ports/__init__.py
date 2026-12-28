@@ -16,17 +16,29 @@ from app.ports.object_storage import (
     staging_upload_key,
     unsaved_preview_key,
 )
+from app.ports.person_preprocessing import (
+    ExtractedRepresentationArtifacts,
+    PersonValidationBackend,
+    PersonValidationOutcome,
+    RepresentationExtractorPort,
+    RepresentationModelUnavailableError,
+)
 
 __all__ = [
     "BatchDeleteResult",
     "DeleteFailureItem",
+    "ExtractedRepresentationArtifacts",
     "JobDispatchError",
     "JobDispatcher",
     "ObjectMetadata",
     "ObjectStorageError",
     "ObjectStoragePort",
+    "PersonValidationBackend",
+    "PersonValidationOutcome",
     "PresignedUrlResult",
     "QueueNames",
+    "RepresentationExtractorPort",
+    "RepresentationModelUnavailableError",
     "assert_user_owns_key",
     "garment_asset_key",
     "profile_original_key",

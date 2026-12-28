@@ -1,16 +1,45 @@
-"""Taskiq cpu_tasks queue stubs reserved cleanly for M1.3-M1.5 pipelines."""
+"""Taskiq cpu_tasks queue implementations (M1.3 person validation + M1.4/M1.5 stubs)."""
 
 from __future__ import annotations
 
+from typing import Annotated
+from uuid import UUID
+
+from taskiq import Context, TaskiqDepends
+
+from app.modules.profiles.representation_pipeline import process_confirmed_profile_upload
 from app.workers.broker import cpu_broker
 
 
-@cpu_broker.task(task_name="cpu.validate_person_profile")
-async def validate_person_profile_task(profile_id: str, upload_id: str) -> None:
-    """Person sanitization and validation task placeholder (implemented in M1.3)."""
-    raise NotImplementedError(
-        f"Person validation pipeline is scheduled for M1.3 (profile_id={profile_id})."
-    )
+@cpu_broker.task(task_name="cpu.validate_person_profile", retry_on_error=True)
+async def validate_person_profile_task(
+    profile_id: str,
+    upload_id: str,
+    context: Annotated[Context, TaskiqDepends()],
+) -> dict[str, object]:
+    """Execute sanitization, validation gates, and versioned repr creation in cpu_tasks."""
+    session_factory = context.state.session_factory
+    storage = context.state.storage
+    security = context.state.security_manager
+    settings = context.state.settings
+
+    async with session_factory() as db:
+        outcome = await process_confirmed_profile_upload(
+            profile_id=UUID(profile_id),
+            upload_id=upload_id,
+            db=db,
+            storage=storage,
+            security=security,
+            settings=settings,
+        )
+    return {
+        "profile_id": str(outcome.profile_id),
+        "validation_status": outcome.validation_status,
+        "active_repr_id": str(outcome.active_repr_id) if outcome.active_repr_id else None,
+        "repr_version": outcome.repr_version,
+        "rejection_code": outcome.rejection_code,
+        "idempotent_skip": outcome.idempotent_skip,
+    }
 
 
 @cpu_broker.task(task_name="cpu.extract_garment")
